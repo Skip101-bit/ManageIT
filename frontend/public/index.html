@@ -53,7 +53,7 @@
     <div id="loginStatusBadge" class="login-status-badge offline" title="Checking connection…">Offline Mode</div>
     <div class="login-field">
       <label for="loginSal">SAL Number</label>
-      <input type="text" id="loginSal" name="salNumber" inputmode="numeric" pattern="[0-9]*" placeholder="SAL number" autocomplete="username" autocapitalize="off" spellcheck="false" />
+      <input type="text" id="loginSal" name="salNumber" inputmode="text" placeholder="e.g. 10001 or SAL10002" autocomplete="username" autocapitalize="characters" spellcheck="false" />
     </div>
     <div class="login-field">
       <label for="loginPassword">Password</label>
@@ -571,7 +571,7 @@
                 </div>
                 <div class="filter-row">
                   <select class="filter-select" id="jobTypeFilter" onchange="renderJobList()">
-                    <option value="">All Types</option>
+                    <option value="">All Categories</option>
                   </select>
                 </div>
               </div>
@@ -598,24 +598,18 @@
                       <input type="text" class="form-input" id="fJobNumber" placeholder="Enter job number" />
                     </div>
                     <div class="form-group">
-                      <label class="form-label">Job Type <span class="required">*</span></label>
+                      <label class="form-label">Job Category <span class="required">*</span></label>
                       <select class="form-select" id="fJobType">
-                        <option value="">Select type…</option>
+                        <option value="">Select category…</option>
                       </select>
                     </div>
                     <div class="form-group span-2">
                       <label class="form-label">Job Description <span class="required">*</span></label>
                       <input type="text" class="form-input" id="fJobDesc" placeholder="Enter job description" />
                     </div>
-                    <div class="form-group span-2">
+                    <div class="form-group">
                       <label class="form-label">Order Confirmation / Reference</label>
                       <input type="text" class="form-input" id="fJobOrderConf" placeholder="Enter order confirmation or file reference" />
-                    </div>
-                    <div class="form-group">
-                      <label class="form-label">Category</label>
-                      <select class="form-select" id="fJobCategory">
-                        <option value="">Select category…</option>
-                      </select>
                     </div>
                     <div class="form-group">
                       <label class="form-label">Status</label>
@@ -645,6 +639,7 @@
             <div style="display:flex;gap:8px;flex-wrap:wrap">
               <button class="btn btn-outline" onclick="openImportModal('stock')"><span class="icon-inline"><span data-icon="upload" data-icon-size="15"></span><span>Import</span></span></button>
               <button class="btn btn-outline" onclick="exportExcel('stock')"><span class="icon-inline"><span data-icon="download" data-icon-size="15"></span><span>Export Excel</span></span></button>
+              <button class="btn btn-outline" onclick="Engineering.syncMasterBom()" title="Sync Master descriptions with open/product BOM lines (qty unchanged)">Sync Master ↔ BOM</button>
               <button class="btn btn-primary" onclick="stockForm('new')">+ Add Inventory Item</button>
             </div>
           </div>
@@ -706,7 +701,7 @@
                       <input type="text" class="form-input" id="fPartDesc" placeholder="Enter part description" />
                     </div>
                     <div class="form-group">
-                      <label class="form-label">Quantity <span class="required">*</span></label>
+                      <label class="form-label">Quantity</label>
                       <input type="number" class="form-input" id="fQty" placeholder="0" min="0" />
                     </div>
                     <div class="form-group">
@@ -923,7 +918,7 @@
                       <label class="form-label" style="color:var(--navy)">TO — Destination</label>
                     </div>
                     <div class="form-group" id="trDestJobGroup"><label class="form-label">Destination Job Number</label><input type="text" class="form-input" id="trFDestJob" list="trDestJobList" placeholder="Enter destination job number" /><datalist id="trDestJobList"></datalist></div>
-                    <div class="form-group" id="trDestTypeGroup"><label class="form-label">Job Type</label><select class="form-select" id="trFJobType"><option value="">Select type…</option></select></div>
+                    <div class="form-group" id="trDestTypeGroup"><label class="form-label">Job Category</label><select class="form-select" id="trFJobType"><option value="">Select category…</option></select></div>
                     <div class="form-group span-2"><label class="form-label">Comment / Reason <span class="required">*</span></label><textarea class="form-input" id="trFComment" rows="2" placeholder="Required for inventory ↔ job and job ↔ job transfers"></textarea></div>
                   </div>
                   <div class="form-actions">
@@ -1180,13 +1175,19 @@
                       <div class="form-group">
                         <label class="form-label" for="productBomDiscipline">Discipline</label>
                         <select class="form-select" id="productBomDiscipline">
-                          <option value="Other">Other</option>
+                          <option value="Mechanical">Mechanical</option>
                           <option value="C&amp;I">C&amp;I</option>
+                          <option value="Electrical">Electrical</option>
+                          <option value="Other">Other</option>
                         </select>
                       </div>
                       <div class="form-group">
                         <label class="form-label">&nbsp;</label>
-                        <button type="button" class="btn btn-primary" id="productBomUploadBtn" onclick="document.getElementById('productBomFile').click()">Upload initial BOM</button>
+                        <div style="display:flex;gap:8px;flex-wrap:wrap">
+                          <button type="button" class="btn btn-outline" onclick="Engineering.downloadBomTemplate()">Download template</button>
+                          <button type="button" class="btn btn-primary" id="productBomUploadBtn" onclick="document.getElementById('productBomFile').click()">Upload initial BOM</button>
+                          <button type="button" class="btn btn-outline" id="productBomUndoBtn" onclick="Engineering.undoBomImport()" disabled title="Nothing to undo — available after a successful initial BOM upload">Undo last import</button>
+                        </div>
                         <input type="file" id="productBomFile" accept=".xlsx,.xls,.csv" style="display:none" onchange="Engineering.uploadProductBom(this.files[0])" />
                       </div>
                     </div>
@@ -1194,6 +1195,7 @@
                     <div class="eng-kpis" id="productBomKpis" style="margin-top:12px"></div>
                     <div class="page-header-actions" style="margin-bottom:12px">
                       <button type="button" class="btn btn-outline" id="productAddAllBtn" onclick="Engineering.addAllProductUnidentified()">Add unidentified to master</button>
+                      <button type="button" class="btn btn-outline" onclick="Engineering.syncMasterBom()" title="Push product BOM descriptions to master and refresh lines from master (qty unchanged)">Sync Master ↔ BOM</button>
                     </div>
                     <div class="table-card"><div class="table-wrap" style="overflow-x:auto"><table>
                       <thead><tr><th>Part #</th><th>Description</th><th>Qty per unit</th><th>Discipline</th><th>Exported from</th><th>Part number updated in</th><th>Status</th><th></th></tr></thead>
@@ -1259,8 +1261,8 @@
                   <div class="form-grid">
                     <div class="form-group"><label class="form-label">First Name <span class="required">*</span></label><input type="text" class="form-input" id="fUserFirstName" placeholder="First name" /></div>
                     <div class="form-group"><label class="form-label">Last Name <span class="required">*</span></label><input type="text" class="form-input" id="fUserLastName" placeholder="Last name" /></div>
-                    <div class="form-group"><label class="form-label">SAL Number <span class="required">*</span></label><input type="text" class="form-input" id="fUserSal" placeholder="Numeric SAL number" /></div>
-                    <div class="form-group"><label class="form-label">Password <span class="required">*</span></label><input type="text" class="form-input" id="fUserPassword" placeholder="Set password" /></div>
+                    <div class="form-group"><label class="form-label">SAL Number <span class="required">*</span></label><input type="text" class="form-input" id="fUserSal" placeholder="e.g. 10001 or SAL10002" /></div>
+                    <div class="form-group"><label class="form-label">Password <span class="required" id="fUserPasswordRequired">*</span></label><input type="password" class="form-input" id="fUserPassword" placeholder="Leave blank to keep current" autocomplete="new-password" /></div>
                     <div class="form-group"><label class="form-label">User Role <span class="required">*</span></label><select class="form-select" id="fUserRole">
                       <option value="viewer">Viewer</option>
                       <option value="stockCapturer">Stock Capturer</option>
@@ -1311,7 +1313,7 @@
               <div class="bar-chart" id="kpiLocationChart"></div>
             </div>
             <div class="chart-card">
-              <div class="chart-title"><span class="icon-inline"><span data-icon="clipboard" data-icon-size="18"></span><span>Jobs by Type</span></span></div>
+              <div class="chart-title"><span class="icon-inline"><span data-icon="clipboard" data-icon-size="18"></span><span>Jobs by Category</span></span></div>
               <div class="bar-chart" id="kpiJobTypeChart"></div>
             </div>
             <div class="chart-card">
@@ -1797,13 +1799,19 @@
             <div class="form-group">
               <label class="form-label" for="bomDiscipline">Discipline</label>
               <select class="form-select" id="bomDiscipline">
-                <option value="Other">Other</option>
+                <option value="Mechanical">Mechanical</option>
                 <option value="C&amp;I">C&amp;I</option>
+                <option value="Electrical">Electrical</option>
+                <option value="Other">Other</option>
               </select>
             </div>
             <div class="form-group">
               <label class="form-label">&nbsp;</label>
-              <button type="button" class="btn btn-primary" onclick="document.getElementById('bomImportFile').click()">Upload BOM</button>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button type="button" class="btn btn-outline" onclick="Engineering.downloadBomTemplate()">Download template</button>
+                <button type="button" class="btn btn-primary" onclick="document.getElementById('bomImportFile').click()">Upload BOM</button>
+                <button type="button" class="btn btn-outline" id="bomUndoBtn" onclick="Engineering.undoBomImport()" disabled title="Nothing to undo — available after a successful BOM upload or product BOM load">Undo last import</button>
+              </div>
               <input type="file" id="bomImportFile" accept=".xlsx,.xls,.csv" style="display:none" onchange="Engineering.importBom(this.files[0])" />
             </div>
           </div>
@@ -1812,6 +1820,7 @@
           <div class="eng-kpis" id="bomKpis"></div>
           <div class="page-header-actions" style="margin-bottom:12px">
             <button type="button" class="btn btn-outline" onclick="Engineering.addAllUnidentified()">Add unidentified to master</button>
+            <button type="button" class="btn btn-outline" onclick="Engineering.syncMasterBom()" title="Push BOM descriptions to master and refresh BOM lines from master (qty unchanged)">Sync Master ↔ BOM</button>
             <button type="button" class="btn btn-primary" onclick="Engineering.runBomStockCheck()">Run stock check</button>
             <button type="button" class="btn btn-outline" onclick="Engineering.promptAllocate()">Allocate free stock to job</button>
           </div>
@@ -2005,10 +2014,10 @@
 
         <!-- Duplicate handling -->
         <div style="margin-top:12px">
-          <label class="form-label">If a record already exists (same Inventory # / Job # / SAL # / Location name)</label>
+          <label class="form-label">If a record already exists (same Inventory # / Job # / SAL # / Location name) — Override</label>
           <select class="form-select" id="importDupMode" style="margin-top:6px">
             <option value="skip">Skip — keep existing record</option>
-            <option value="update">Update — overwrite existing record</option>
+            <option value="update" selected>Override — update / overwrite existing record</option>
             <option value="add">Add anyway — create duplicate</option>
           </select>
         </div>
@@ -2120,12 +2129,45 @@
 
 <script src="icons.js?v=20261103master"></script>
 <script src="permissions.js?v=20261110kpi"></script>
-<script src="audit-workflow.js?v=20261111count"></script>
 <script src="api.js?v=20261016lmsaccess"></script>
-<script src="ui.js?v=20260729jobtype"></script>
-<script src="excel-export.js?v=20261111count"></script>
-<script src="asset-management.js?v=20261110kpi"></script>
-<script src="engineering.js?v=20261113product"></script>
-<script src="app.js?v=20261113product"></script>
+<script src="ui.js?v=20261117backlog"></script>
+<script src="excel-export.js?v=20261126autofill"></script>
+
+<!-- Portal screen modules (load before app.js so init() can call them) -->
+<script src="portals/stock-it/audit-workflow.js?v=20261126autofill"></script>
+<script src="portals/stock-it/low-stock-alerts.js?v=20261124portals"></script>
+<script src="portals/stock-it/stockit-home.js?v=20261124portals"></script>
+<script src="portals/stock-it/inventory-list.js?v=20261124portals"></script>
+<script src="portals/stock-it/allocated-inventory.js?v=20261124portals"></script>
+<script src="portals/stock-it/transactions.js?v=20261124portals"></script>
+<script src="portals/stock-it/approvals.js?v=20261124portals"></script>
+<script src="portals/stock-it/reconciliation.js?v=20261124portals"></script>
+<script src="portals/stock-it/stock-register.js?v=20261124portals"></script>
+<script src="portals/stock-it/audit.js?v=20261124portals"></script>
+<script src="portals/stock-it/bom.js?v=20261124portals"></script>
+<script src="portals/stock-it/pastel.js?v=20261124portals"></script>
+
+<script src="portals/master/master-home.js?v=20261124portals"></script>
+<script src="portals/master/job-management.js?v=20261124portals"></script>
+<script src="portals/master/inventory-management.js?v=20261126roundtrip"></script>
+<script src="portals/master/storage-locations.js?v=20261124portals"></script>
+<script src="portals/master/asset-management.js?v=20261124portals"></script>
+<script src="portals/master/product-management.js?v=20261124portals"></script>
+
+<script src="portals/product-management/engineering.js?v=20261126autofill"></script>
+
+<script src="portals/admin/admin-home.js?v=20261124portals"></script>
+<script src="portals/admin/user-management.js?v=20261126roundtrip"></script>
+<script src="portals/admin/settings.js?v=20261124portals"></script>
+<script src="portals/admin/role-matrix.js?v=20261124portals"></script>
+
+<script src="portals/reports/dashboard.js?v=20261124portals"></script>
+<script src="portals/reports/quick-actions.js?v=20261124portals"></script>
+<script src="portals/reports/kpi.js?v=20261124portals"></script>
+<script src="portals/reports/exports.js?v=20261124portals"></script>
+<script src="portals/reports/user-activity.js?v=20261124portals"></script>
+<script src="portals/reports/work-activity.js?v=20261124portals"></script>
+
+<script src="app.js?v=20261126autofill"></script>
 </body>
 </html>

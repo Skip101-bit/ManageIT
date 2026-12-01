@@ -22,16 +22,20 @@ const ManageITExcel = (() => {
         { header: 'Part Number', key: 'partNumber', width: 16 },
         { header: 'Part Description', key: 'partDescription', width: 32 },
         { header: 'Serial Number', key: 'serialNumber', width: 16 },
-        { header: 'Category', key: 'stockCategory', width: 20 },
+        { header: 'Stock Category', key: 'stockCategory', width: 20 },
         { header: 'Quantity', key: 'quantity', width: 12 },
         { header: 'Storage Location', key: 'storageLocation', width: 28 },
         { header: 'Tray / Bin', key: 'trayBin', width: 14 },
         { header: 'PO Number', key: 'poNumber', width: 16 },
         { header: 'Job Number', key: 'jobNumber', width: 14 },
-        { header: 'Job Category', key: 'jobCategory', width: 22 },
+        { header: 'Job Category', key: 'jobCategory', width: 14 },
         { header: 'Date Created', key: 'createdAt', width: 18, format: 'datetime' }
       ],
-      rows: () => DB.stock
+      // Preserve Tray/Bin + A–Z job category; never invent blanks that would wipe on re-import
+      rows: () => (DB.stock || []).map(s => ({
+        ...s,
+        jobCategory: (typeof normaliseJobLetter === 'function' ? normaliseJobLetter(s.jobCategory) : s.jobCategory) || s.jobCategory || ''
+      }))
     },
     lowstock: {
       sheet: 'Low Inventory',
@@ -40,7 +44,7 @@ const ManageITExcel = (() => {
       columns: [
         { header: 'Inventory Number', key: 'stockNumber', width: 18 },
         { header: 'Part Description', key: 'partDescription', width: 32 },
-        { header: 'Category', key: 'stockCategory', width: 20 },
+        { header: 'Stock Category', key: 'stockCategory', width: 20 },
         { header: 'Quantity', key: 'quantity', width: 12 },
         { header: 'Storage Location', key: 'storageLocation', width: 28 }
       ],
@@ -54,7 +58,7 @@ const ManageITExcel = (() => {
         { header: 'Inventory Number', key: 'stockNumber', width: 18 },
         { header: 'Part Number', key: 'partNumber', width: 16 },
         { header: 'Part Description', key: 'partDescription', width: 36 },
-        { header: 'Category', key: 'stockCategory', width: 22 },
+        { header: 'Stock Category', key: 'stockCategory', width: 22 },
         { header: 'Storage Location', key: 'storageLocation', width: 28 },
         { header: 'Tray / Bin', key: 'trayBin', width: 14 },
         { header: 'Counted Qty', key: 'countedQty', width: 12 }
@@ -85,13 +89,17 @@ const ManageITExcel = (() => {
       columns: [
         { header: 'Job Number', key: 'jobNumber', width: 16 },
         { header: 'Job Description', key: 'jobDescription', width: 36 },
-        { header: 'Job Type', key: 'jobType', width: 12 },
-        { header: 'Category', key: 'category', width: 24 },
+        { header: 'Job Category', key: 'jobType', width: 14 },
         { header: 'Order Confirmation', key: 'orderConfirmation', width: 22 },
         { header: 'Status', key: 'status', width: 14 },
         { header: 'Date Created', key: 'createdAt', width: 18, format: 'datetime' }
       ],
-      rows: () => DB.jobs
+      rows: () => (DB.jobs || []).map(j => ({
+        ...j,
+        jobType: (typeof normaliseJobLetter === 'function'
+          ? (normaliseJobLetter(j.jobType) || normaliseJobLetter(j.category))
+          : j.jobType) || j.jobType || ''
+      }))
     },
     storage: {
       sheet:    'Storage Locations',
@@ -118,7 +126,7 @@ const ManageITExcel = (() => {
         { header: 'Serial Number', key: 'serialNumber', width: 16 },
         { header: 'Asset Tag', key: 'assetTag', width: 14 },
         { header: 'Location', key: 'storageLocation', width: 28 },
-        { header: 'Job', key: 'jobNumber', width: 14 },
+        { header: 'Job Number', key: 'jobNumber', width: 14 },
         { header: 'Assigned To', key: 'assignedTo', width: 18 },
         { header: 'Purchase Cost', key: 'purchaseCost', width: 14 },
         { header: 'Current Value', key: 'currentValue', width: 14 },
@@ -155,9 +163,15 @@ const ManageITExcel = (() => {
         { header: 'Last Name', key: 'lastName', width: 16 },
         { header: 'Role', key: 'role', width: 18 },
         { header: 'Status', key: 'status', width: 12 },
+        { header: 'LMS Access', key: 'canAccessLms', width: 12 },
         { header: 'Date Created', key: 'createdAt', width: 18, format: 'datetime' }
       ],
-      rows: () => DB.users.map(({ password, ...u }) => u)
+      // Never export real passwords — re-import keeps existing password when Password column is blank/absent
+      rows: () => (DB.users || []).map(({ password, ...u }) => ({
+        ...u,
+        salNumber: u.salNumber || '',
+        canAccessLms: u.canAccessLms ? 'Yes' : 'No'
+      }))
     },
     transactions: {
       sheet:      'Transactions',
@@ -219,7 +233,20 @@ const ManageITExcel = (() => {
         { header: 'Last Name', key: 'lastName', width: 16 },
         { header: 'Password', key: 'password', width: 16 },
         { header: 'Role', key: 'role', width: 18 },
-        { header: 'Status', key: 'status', width: 12 }
+        { header: 'Status', key: 'status', width: 12 },
+        { header: 'LMS Access', key: 'canAccessLms', width: 12 }
+      ]
+    },
+    bom: {
+      sheet:      'BOM Template',
+      title:      'BOM Import Template',
+      filename:   'ManageIT_BOM_Template',
+      columns: [
+        { header: 'Part Number', key: 'partNumber', width: 18 },
+        { header: 'Description', key: 'description', width: 36 },
+        { header: 'Qty', key: 'qty', width: 10 },
+        { header: 'Discipline', key: 'discipline', width: 16 },
+        { header: 'Source', key: 'source', width: 16 }
       ]
     },
     storage: {

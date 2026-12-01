@@ -6,6 +6,8 @@
 const Engineering = {
   bomFilter: { q: '', source: '', discipline: '' },
   pastelFilter: '',
+  /** One-level undo for the last successful job/product BOM import or product-BOM load. */
+  _bomUndo: null,
 
   ensure() {
     if (!Array.isArray(DB.bomLines)) DB.bomLines = [];
@@ -16,6 +18,12 @@ const Engineering = {
     if (!Array.isArray(DB.jobCardLines)) DB.jobCardLines = [];
     if (!Array.isArray(DB.stockChecks)) DB.stockChecks = [];
     if (!Array.isArray(DB.bomHistory)) DB.bomHistory = [];
+    if (!DB.settings || typeof DB.settings !== 'object') DB.settings = {};
+    if (!Array.isArray(DB.settings.disciplines) || !DB.settings.disciplines.length) {
+      DB.settings.disciplines = (typeof DEFAULT_DISCIPLINES !== 'undefined')
+        ? [...DEFAULT_DISCIPLINES]
+        : ['Mechanical', 'C&I', 'Electrical', 'Structural', 'Hydraulic', 'Pneumatic', 'Other'];
+    }
     if (!Array.isArray(DB.pastelTimeline) || !DB.pastelTimeline.length) {
       DB.pastelTimeline = [
         { id: 'export', order: 1, title: 'Export Pastel stock', owner: 'Me', status: 'Pending', dueDate: '', notes: '' },
@@ -27,6 +35,65 @@ const Engineering = {
       ];
       if (typeof DB.save === 'function') DB.save();
     }
+    this.seedDemoBomIfNeeded();
+  },
+
+  /** Demo product BOM: C&I + AutoCAD lines, including one part not on master. Local/demo only. */
+  seedDemoBomIfNeeded() {
+    if (DB.settings && DB.settings.demoBomSeeded) return;
+    if ((DB.products || []).some(p => p.modelNumber === 'DEMO-HNL-CI')) {
+      DB.settings.demoBomSeeded = true;
+      return;
+    }
+    const at = new Date().toISOString();
+    DB.products.push({
+      id: typeof uid === 'function' ? uid() : 'demo-prod-1',
+      modelNumber: 'DEMO-HNL-CI',
+      productName: 'Demo Hanel C&I Panel',
+      description: 'Sample engineering BOM (C&I + AutoCAD) for Stock-IT demos',
+      category: 'Demo',
+      status: 'Active',
+      bomSource: 'Mixed',
+      bomDiscipline: 'C&I',
+      bomFileName: 'demo-seed.json',
+      bomUploadedAt: at,
+      bomUploadedBy: 'System',
+      createdAt: at,
+      updatedAt: at
+    });
+    const lines = [
+      { partNumber: 'PN-1122', description: 'Control Panel Unit', qty: 1, discipline: 'C&I', source: 'Parts Library' },
+      { partNumber: 'CI-PLC-240', description: 'PLC Module 24V (C&I)', qty: 2, discipline: 'C&I', source: 'Parts Library' },
+      { partNumber: 'ACAD-BRKT-90', description: 'AutoCAD Bracket 90deg', qty: 4, discipline: 'Mechanical', source: 'AutoCAD' },
+      { partNumber: 'NEW-PART-NOT-ON-MASTER', description: 'Custom sensor mount (not on master)', qty: 1, discipline: 'C&I', source: 'AutoCAD' }
+    ];
+    lines.forEach(l => {
+      const row = {
+        id: typeof uid === 'function' ? uid() : ('demo-' + l.partNumber),
+        modelNumber: 'DEMO-HNL-CI',
+        partNumber: l.partNumber,
+        description: l.description,
+        qty: l.qty,
+        discipline: l.discipline,
+        source: l.source,
+        createdAt: at
+      };
+      this.applyPnRule(row);
+      DB.productBomLines.push(row);
+    });
+    DB.settings.demoBomSeeded = true;
+    if (typeof DB.save === 'function') DB.save();
+  },
+
+  async downloadBomTemplate() {
+    if (typeof ManageITExcel !== 'undefined' && ManageITExcel.downloadTemplate) {
+      const ok = await ManageITExcel.downloadTemplate('bom');
+      if (ok) return;
+    }
+    if (typeof downloadImportTemplate === 'function') {
+      return downloadImportTemplate('bom');
+    }
+    toast('BOM template download is not available', 'error');
   },
 
   isCI(discipline) {
@@ -86,14 +153,26 @@ const Engineering = {
     const data = await file.arrayBuffer();
     const wb = XLSX.read(data, { type: 'array' });
     const sheet = wb.Sheets[wb.SheetNames[0]];
+    // Prefer shared header-row detection so ManageIT export title rows don't break mapping
+    if (typeof parseSpreadsheetSheet === 'function') {
+      const parsed = parseSpreadsheetSheet(sheet);
+      return parsed.rows || [];
+    }
     return XLSX.utils.sheet_to_json(sheet, { defval: '' });
   },
 
   pick(row, names) {
     const keys = Object.keys(row);
+    const norm = k => String(k || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '');
+    const keyNorms = keys.map(k => ({ raw: k, norm: norm(k) }));
     for (const name of names) {
-      const hit = keys.find(k => k.trim().toLowerCase().replace(/[^a-z0-9]+/g, '') === name);
-      if (hit != null && String(row[hit]).trim() !== '') return String(row[hit]).trim();
+      const want = norm(name);
+      if (!want) continue;
+      let hit = keyNorms.find(k => k.norm === want);
+      if (!hit && want.length >= 4) {
+        hit = keyNorms.find(k => k.norm.startsWith(want) || k.norm.endsWith(want) || k.norm.includes(want));
+      }
+      if (hit != null && String(row[hit.raw]).trim() !== '') return String(row[hit.raw]).trim();
     }
     return '';
   },
@@ -108,20 +187,37 @@ const Engineering = {
   },
 
   disciplineFromText(value) {
-    return this.isCI(value) ? 'C&I' : 'Other';
+    const raw = String(value || '').trim();
+    if (!raw) return 'Other';
+    if (this.isCI(raw)) return 'C&I';
+    const list = (typeof getDisciplines === 'function' ? getDisciplines() : null) ||
+      (DB.settings && DB.settings.disciplines) ||
+      ['Mechanical', 'C&I', 'Electrical', 'Structural', 'Hydraulic', 'Pneumatic', 'Other'];
+    const hit = list.find(d => String(d).toLowerCase() === raw.toLowerCase());
+    if (hit) return hit;
+    const lower = raw.toLowerCase();
+    if (lower.includes('mech')) return 'Mechanical';
+    if (lower.includes('elect')) return 'Electrical';
+    if (lower.includes('struct')) return 'Structural';
+    if (lower.includes('hydraul')) return 'Hydraulic';
+    if (lower.includes('pneum')) return 'Pneumatic';
+    return raw.length <= 40 ? raw : 'Other';
   },
 
   parseBomRows(rows, source, discipline) {
     const lines = [];
     let skipped = 0;
     (rows || []).forEach(row => {
-      const partNumber = this.pick(row, ['partnumber', 'partno', 'pn', 'code', 'itemcode', 'stockcode']);
+      const partNumber = this.pick(row, [
+        'partnumber', 'part no', 'part#', 'partnum', 'pn', 'code', 'itemcode',
+        'stockcode', 'itemnumber', 'inventorynumber', 'stocknumber'
+      ]);
       if (!partNumber) { skipped++; return; }
       const fileSource = this.sourceFromText(this.pick(row, ['source', 'exportedfrom', 'exportsource', 'origin', 'from'])) || source;
       const line = {
         partNumber,
-        description: this.pick(row, ['description', 'partdescription', 'desc', 'name']),
-        qty: this.num(this.pick(row, ['qty', 'quantity', 'bomqty'])),
+        description: this.pick(row, ['description', 'partdescription', 'part description', 'desc', 'name', 'item description']),
+        qty: this.num(this.pick(row, ['qty', 'quantity', 'bomqty', 'bom qty', 'required qty'])),
         discipline: this.disciplineFromText(this.pick(row, ['discipline', 'category', 'type', 'group']) || discipline),
         source: fileSource
       };
@@ -266,6 +362,7 @@ const Engineering = {
 
   renderBom() {
     this.ensure();
+    this.updateBomUndoButtons();
     this.fillJobDatalist();
     this.fillProductSelect();
     let cleaned = false;
@@ -396,6 +493,157 @@ const Engineering = {
     );
   },
 
+  cloneBomLines(lines) {
+    return (lines || []).map(l => ({ ...l }));
+  },
+
+  snapshotJobBom(job) {
+    return this.cloneBomLines((DB.bomLines || []).filter(l => l.jobNumber === job));
+  },
+
+  snapshotProductBom(modelNumber) {
+    const p = (DB.products || []).find(x => this.norm(x.modelNumber) === this.norm(modelNumber));
+    return {
+      lines: this.cloneBomLines(this.productLines(modelNumber)),
+      productMeta: p ? {
+        bomFileName: p.bomFileName || '',
+        bomSource: p.bomSource || '',
+        bomDiscipline: p.bomDiscipline || '',
+        bomUploadedAt: p.bomUploadedAt || '',
+        bomUploadedBy: p.bomUploadedBy || '',
+        updatedAt: p.updatedAt || '',
+        bomUploads: Array.isArray(p.bomUploads) ? p.bomUploads.map(u => ({ ...u })) : []
+      } : null
+    };
+  },
+
+  rememberBomUndo(entry) {
+    this._bomUndo = entry;
+    this.updateBomUndoButtons();
+  },
+
+  clearBomUndo() {
+    this._bomUndo = null;
+    this.updateBomUndoButtons();
+  },
+
+  hasBomUndo(kind, target) {
+    const u = this._bomUndo;
+    if (!u) return false;
+    if (kind && u.kind !== kind) return false;
+    if (target != null && this.norm(u.target) !== this.norm(target)) return false;
+    return true;
+  },
+
+  updateBomUndoButtons() {
+    const jobBtn = document.getElementById('bomUndoBtn');
+    const productBtn = document.getElementById('productBomUndoBtn');
+    const jobUndo = this.hasBomUndo('job');
+    const productUndo = this.hasBomUndo('product');
+    if (jobBtn) {
+      jobBtn.disabled = !jobUndo;
+      jobBtn.title = jobUndo
+        ? `Undo last BOM import for ${this._bomUndo.target} (restores the pre-import snapshot; later manual edits are discarded)`
+        : 'Nothing to undo — available after a successful BOM upload or product BOM load';
+    }
+    if (productBtn) {
+      productBtn.disabled = !productUndo;
+      productBtn.title = productUndo
+        ? `Undo last product BOM upload for ${this._bomUndo.target} (restores the pre-import snapshot)`
+        : 'Nothing to undo — available after a successful initial BOM upload';
+    }
+  },
+
+  offerBomUndoToast(msg, type) {
+    if (typeof UI !== 'undefined' && UI.toastWithAction) {
+      UI.toastWithAction(msg, type || 'success', 'Undo', () => this.undoBomImport(), 10000);
+    } else {
+      toast(msg, type || 'success');
+    }
+  },
+
+  undoBomImport() {
+    this.ensure();
+    const u = this._bomUndo;
+    if (!u) {
+      toast('Nothing to undo. Undo only covers the last successful BOM import.', 'info');
+      this.updateBomUndoButtons();
+      return;
+    }
+    if (u.kind === 'product' && !this.canEditProducts()) {
+      toast('You have view-only access to product master data.', 'error');
+      return;
+    }
+    const detail = u.kind === 'job'
+      ? `Restore the previous BOM for job ${u.target}? This replaces the current job BOM with the snapshot taken before “${u.label}”. Any edits after that import are discarded.`
+      : `Restore the previous initial BOM for ${u.target}? This replaces the current product BOM with the snapshot taken before “${u.label}”. Any edits after that upload are discarded.`;
+    confirm('Undo BOM import', detail, 'Undo', 'btn-primary', () => this.applyBomUndo());
+  },
+
+  applyBomUndo() {
+    const u = this._bomUndo;
+    if (!u) {
+      toast('Nothing to undo.', 'info');
+      return;
+    }
+    const before = this.qtyById();
+    if (u.kind === 'job') {
+      const job = u.target;
+      DB.bomLines = (DB.bomLines || []).filter(l => l.jobNumber !== job).concat(this.cloneBomLines(u.lines));
+      this.addHistory(
+        'BOM import undone',
+        job,
+        `Undid “${u.label}”. Restored ${u.lines.length} previous BOM line${u.lines.length === 1 ? '' : 's'} for ${job}. Master quantities were not changed.`,
+        []
+      );
+      if (this.masterChanged(before)) {
+        toast('Could not undo — master quantities changed.', 'error');
+        return;
+      }
+      this.clearBomUndo();
+      DB.save();
+      toast(`BOM import undone for ${job}. Previous BOM restored.`, 'success');
+      this.setBomMode('saved');
+      this.renderBom();
+      return;
+    }
+    if (u.kind === 'product') {
+      const key = this.norm(u.target);
+      const p = (DB.products || []).find(x => this.norm(x.modelNumber) === key);
+      if (!p) {
+        toast('That product is no longer available — cannot undo.', 'error');
+        this.clearBomUndo();
+        return;
+      }
+      DB.productBomLines = (DB.productBomLines || [])
+        .filter(l => this.norm(l.modelNumber) !== key)
+        .concat(this.cloneBomLines(u.lines));
+      if (u.productMeta) {
+        Object.assign(p, {
+          bomFileName: u.productMeta.bomFileName || '',
+          bomSource: u.productMeta.bomSource || '',
+          bomDiscipline: u.productMeta.bomDiscipline || '',
+          bomUploadedAt: u.productMeta.bomUploadedAt || '',
+          bomUploadedBy: u.productMeta.bomUploadedBy || '',
+          updatedAt: u.productMeta.updatedAt || p.updatedAt,
+          bomUploads: Array.isArray(u.productMeta.bomUploads) ? u.productMeta.bomUploads.map(x => ({ ...x })) : []
+        });
+      }
+      if (this.masterChanged(before)) {
+        toast('Could not undo — master quantities changed.', 'error');
+        return;
+      }
+      const by = this.userName();
+      if (by) DB.logActivity(by, 'Undo Product BOM', 'Product Management', `Undid “${u.label}” for ${p.modelNumber}; restored ${u.lines.length} line${u.lines.length === 1 ? '' : 's'}`);
+      this.clearBomUndo();
+      DB.save();
+      toast(`Product BOM upload undone for ${p.modelNumber}. Previous BOM restored.`, 'success');
+      this.renderProducts();
+      return;
+    }
+    toast('Nothing to undo.', 'info');
+  },
+
   loadProductBom() {
     this.ensure();
     const job = this.requireJob();
@@ -410,6 +658,7 @@ const Engineering = {
     if (!source.length) { toast(`${product.modelNumber} has no initial BOM yet. Upload it in Master → Product Management.`, 'error'); return; }
     this.confirmReplaceJobBom(job, `the ${product.modelNumber} product BOM × ${units}`, () => {
       const before = this.qtyById();
+      const previous = this.snapshotJobBom(job);
       const at = new Date().toISOString();
       const loadedFrom = `Product BOM ${product.modelNumber} × ${units}`;
       const imported = source.map(l => {
@@ -435,8 +684,10 @@ const Engineering = {
         toast('Master quantities changed while loading the BOM.', 'error');
         return;
       }
+      this.rememberBomUndo({ kind: 'job', target: job, label: loadedFrom, lines: previous });
       DB.save();
-      toast(`Product BOM ${product.modelNumber} × ${units} loaded for ${job}. ${unknown ? unknown + ' part' + (unknown === 1 ? ' is' : 's are') + ' not on the master.' : 'Every part is on the master.'}`, unknown ? 'info' : 'success');
+      const msg = `Product BOM ${product.modelNumber} × ${units} loaded for ${job}. ${unknown ? unknown + ' part' + (unknown === 1 ? ' is' : 's are') + ' not on the master.' : 'Every part is on the master.'}`;
+      this.offerBomUndoToast(msg, unknown ? 'info' : 'success');
       this.setBomMode('saved');
       this.renderBom();
     });
@@ -472,6 +723,7 @@ const Engineering = {
     }
     this.confirmReplaceJobBom(job, file.name, () => {
       const before = this.qtyById();
+      const previous = this.snapshotJobBom(job);
       DB.bomLines = DB.bomLines.filter(l => l.jobNumber !== job).concat(imported);
       const unknown = imported.filter(l => !this.onMaster(l.partNumber)).length;
       this.addHistory('BOM uploaded', job, `${imported.length} parts assigned to ${job}. ${unknown} ${unknown === 1 ? 'is' : 'are'} not on the master. Master quantities were not changed.`, []);
@@ -479,8 +731,10 @@ const Engineering = {
         toast('Could not read that file. Master quantities changed during upload', 'error');
         return;
       }
+      this.rememberBomUndo({ kind: 'job', target: job, label: 'File ' + file.name, lines: previous });
       DB.save();
-      toast(`BOM uploaded for ${job}. ${unknown ? unknown + ' part' + (unknown === 1 ? ' is' : 's are') + ' not on the master.' : 'Every part is on the master.'}`, unknown ? 'info' : 'success');
+      const msg = `BOM uploaded for ${job}. ${unknown ? unknown + ' part' + (unknown === 1 ? ' is' : 's are') + ' not on the master.' : 'Every part is on the master.'}`;
+      this.offerBomUndoToast(msg, unknown ? 'info' : 'success');
       this.setBomMode('saved');
       this.renderBom();
     });
@@ -491,7 +745,14 @@ const Engineering = {
     const line = DB.bomLines.find(l => l.id === id);
     if (!line) return;
     if (this.onMaster(line.partNumber)) {
-      toast(line.partNumber + ' is already on the master.', 'info');
+      // Known PN: sync description onto master without touching qty
+      const n = this.syncBomMetadataToMaster([line]);
+      if (n) {
+        DB.save();
+        toast(`${line.partNumber} already on master — description synced (${n} row${n === 1 ? '' : 's'}). Qty unchanged.`, 'success');
+      } else {
+        toast(line.partNumber + ' is already on the master.', 'info');
+      }
       this.renderBom();
       return;
     }
@@ -574,6 +835,182 @@ const Engineering = {
     this.renderBom();
   },
 
+  /**
+   * Master → BOM: refresh display fields (description / discipline) on job + product BOM lines
+   * for a matching PN. Never changes BOM qtys.
+   */
+  refreshBomFromMaster(partNumber, meta = {}) {
+    this.ensure();
+    const key = this.norm(partNumber);
+    if (!key) return { bom: 0, product: 0 };
+    const desc = String(meta.partDescription || meta.description || '').trim();
+    const discipline = this.disciplineFromText(meta.discipline || '');
+    let bom = 0;
+    let product = 0;
+    (DB.bomLines || []).forEach(l => {
+      if (this.norm(l.partNumber) !== key) return;
+      let changed = false;
+      if (desc && l.description !== desc) { l.description = desc; changed = true; }
+      if (discipline && l.discipline !== discipline) { l.discipline = discipline; changed = true; }
+      if (changed) bom++;
+    });
+    (DB.productBomLines || []).forEach(l => {
+      if (this.norm(l.partNumber) !== key) return;
+      let changed = false;
+      if (desc && l.description !== desc) { l.description = desc; changed = true; }
+      if (discipline && l.discipline !== discipline) { l.discipline = discipline; changed = true; }
+      if (changed) product++;
+    });
+    return { bom, product };
+  },
+
+  /**
+   * BOM → Master: push description (and optional discipline note via partDescription only)
+   * onto existing master rows for matching PNs. Never changes master qty.
+   */
+  syncBomMetadataToMaster(lines) {
+    const before = this.qtyById();
+    let updated = 0;
+    const seen = new Set();
+    (lines || []).forEach(line => {
+      const key = this.norm(line.partNumber);
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      const desc = String(line.description || '').trim();
+      if (!desc) return;
+      const items = this.masterItems(line.partNumber, '');
+      if (!items.length) return;
+      items.forEach(item => {
+        if (item.partDescription !== desc) {
+          item.partDescription = desc;
+          updated++;
+        }
+      });
+    });
+    if (this.masterChanged(before)) {
+      // Roll back qty-only safety: restore quantities from snapshot if somehow changed
+      Object.keys(before).forEach(id => {
+        const item = DB.stock.find(s => s.id === id);
+        if (item && this.num(item.quantity) !== before[id]) item.quantity = before[id];
+      });
+    }
+    return updated;
+  },
+
+  /** Parts where BOM need exceeds free stock (does not allocate). */
+  shortageLines(job) {
+    const lines = (DB.bomLines || []).filter(l => (!job || l.jobNumber === job) && this.onMaster(l.partNumber) && this.num(l.qty) > 0);
+    const totals = new Map();
+    lines.forEach(l => {
+      const key = this.norm(l.partNumber);
+      const cur = totals.get(key) || { partNumber: l.partNumber, description: l.description || '', qty: 0 };
+      cur.qty += this.num(l.qty);
+      if (!cur.description && l.description) cur.description = l.description;
+      totals.set(key, cur);
+    });
+    return [...totals.values()]
+      .map(t => {
+        const free = this.freeQty(t.partNumber);
+        return {
+          partNumber: t.partNumber,
+          description: t.description,
+          bomQty: t.qty,
+          freeQty: free,
+          shortBy: Math.max(0, Math.round((t.qty - free) * 1000) / 1000)
+        };
+      })
+      .filter(t => t.shortBy > 0);
+  },
+
+  warnBomShortages(job, prefix) {
+    const short = this.shortageLines(job);
+    if (!short.length) return false;
+    const sample = short.slice(0, 3).map(s => `${s.partNumber} (need ${s.bomQty}, free ${s.freeQty})`).join('; ');
+    const more = short.length > 3 ? ` +${short.length - 3} more` : '';
+    toast(
+      `${prefix || 'Warning'}: ${short.length} part${short.length === 1 ? '' : 's'} short on free stock — ${sample}${more}. Nothing was allocated.`,
+      'error'
+    );
+    return true;
+  },
+
+  /** Warn when a single PN's free stock no longer covers open BOM need (after master qty/desc change). */
+  warnPartShortage(partNumber) {
+    const key = this.norm(partNumber);
+    if (!key) return false;
+    const need = (DB.bomLines || [])
+      .filter(l => this.norm(l.partNumber) === key)
+      .reduce((sum, l) => sum + this.num(l.qty), 0);
+    if (need <= 0) return false;
+    const free = this.freeQty(partNumber);
+    if (free >= need) return false;
+    toast(
+      `Warning: ${partNumber} BOM need ${need} exceeds free stock ${free}. Nothing was allocated.`,
+      'error'
+    );
+    return true;
+  },
+
+  /**
+   * Two-way sync (practical first cut):
+   * 1) BOM → Master: update known PN descriptions from BOM lines (qty untouched)
+   * 2) Master → BOM: refresh BOM/product-BOM display fields from master
+   * 3) Surface shortage warning if BOM need > free stock
+   */
+  syncMasterBom(options = {}) {
+    this.ensure();
+    if (!this.canEditProducts() && typeof ManageITPerms !== 'undefined' && !ManageITPerms.canEdit('StockNumber')) {
+      toast('You have view-only access — cannot sync Master ↔ BOM.', 'error');
+      return;
+    }
+    const job = options.job || this.assignJob() || '';
+    const bomScope = job
+      ? (DB.bomLines || []).filter(l => l.jobNumber === job)
+      : (DB.bomLines || []);
+    const productScope = (DB.productBomLines || []);
+
+    const bomToMaster = this.syncBomMetadataToMaster([...bomScope, ...productScope]);
+
+    let masterToBom = 0;
+    const pnKeys = new Set();
+    [...bomScope, ...productScope].forEach(l => {
+      const key = this.norm(l.partNumber);
+      if (key) pnKeys.add(key);
+    });
+    // Also sync all master PNs that appear on any open BOM when no job filter
+    (DB.stock || []).forEach(s => {
+      const key = this.norm(s.partNumber);
+      if (!key || !pnKeys.has(key)) return;
+      const r = this.refreshBomFromMaster(s.partNumber, {
+        partDescription: s.partDescription,
+        discipline: s.discipline || ''
+      });
+      masterToBom += r.bom + r.product;
+    });
+
+    const by = this.userName();
+    const summary = `BOM→Master ${bomToMaster} desc update${bomToMaster === 1 ? '' : 's'}; Master→BOM ${masterToBom} line field${masterToBom === 1 ? '' : 's'} refreshed. Master qty unchanged.`;
+    this.addHistory('Master ↔ BOM sync', job, summary, this.shortageLines(job));
+    DB.save();
+    if (by) DB.logActivity(by, 'Sync Master ↔ BOM', job ? 'BOM' : 'Product Management', summary);
+
+    const shortWarned = this.warnBomShortages(job, 'After sync');
+    if (!shortWarned) {
+      toast(
+        bomToMaster || masterToBom
+          ? `Sync complete. ${summary}`
+          : 'Sync complete — descriptions already aligned. Master qty unchanged.',
+        'success'
+      );
+    } else if (bomToMaster || masterToBom) {
+      toast(`Sync applied (${bomToMaster} master / ${masterToBom} BOM fields). See shortage warning.`, 'info');
+    }
+
+    this.renderBom();
+    if (typeof this.renderProducts === 'function') this.renderProducts();
+    if (typeof renderStockList === 'function') renderStockList();
+  },
+
   runBomStockCheck() {
     this.ensure();
     const job = this.requireJob();
@@ -603,7 +1040,8 @@ const Engineering = {
     const short = checked.filter(l => l.status === 'Short').length;
     this.addHistory('Stock check', job, `${checked.length} parts checked against free stock. ${short} short.${unknown.length ? ' ' + unknown.length + ' not on the master were left out.' : ''}`, checked);
     DB.save();
-    toast(short ? `Stock check saved. ${short} part${short === 1 ? '' : 's'} short.` : 'Stock check saved. Free stock covers the BOM.', short ? 'info' : 'success');
+    if (short) this.warnBomShortages(job, 'Stock check');
+    else toast('Stock check saved. Free stock covers the BOM.', 'success');
     this.renderBom();
   },
 
@@ -825,6 +1263,7 @@ const Engineering = {
     toggle('productDeleteBtn', this.canDeleteProducts() && !!this.selectedProduct());
     toggle('productAddBtn', canEdit);
     toggle('productBomUploadBtn', canEdit);
+    toggle('productBomUndoBtn', canEdit);
     toggle('productAddAllBtn', canEdit);
   },
 
@@ -945,7 +1384,8 @@ const Engineering = {
       const before = this.qtyById();
       const at = new Date().toISOString();
       const by = this.userName();
-      const previous = this.productLines(p.modelNumber);
+      const snap = this.snapshotProductBom(p.modelNumber);
+      const previous = snap.lines;
       if (previous.length) {
         if (!Array.isArray(p.bomUploads)) p.bomUploads = [];
         p.bomUploads.push({ at: p.bomUploadedAt || '', fileName: p.bomFileName || '', lines: previous.length, by: p.bomUploadedBy || '', source: p.bomSource || '' });
@@ -955,9 +1395,17 @@ const Engineering = {
         .concat(parsed.map(l => ({ id: uid(), modelNumber: p.modelNumber, ...l, importedAt: at, fileName: file.name })));
       Object.assign(p, { bomFileName: file.name, bomSource: source, bomDiscipline: discipline, bomUploadedAt: at, bomUploadedBy: by, updatedAt: at });
       if (this.masterChanged(before)) { toast('Master quantities changed during upload.', 'error'); return; }
+      this.rememberBomUndo({
+        kind: 'product',
+        target: p.modelNumber,
+        label: file.name,
+        lines: previous,
+        productMeta: snap.productMeta
+      });
       DB.save();
       const unknown = parsed.filter(l => !this.onMaster(l.partNumber, '')).length;
-      toast(`Initial BOM uploaded for ${p.modelNumber}: ${parsed.length} lines. ${unknown ? unknown + ' part' + (unknown === 1 ? ' is' : 's are') + ' not on the master.' : 'Every part is on the master.'}`, unknown ? 'info' : 'success');
+      const msg = `Initial BOM uploaded for ${p.modelNumber}: ${parsed.length} lines. ${unknown ? unknown + ' part' + (unknown === 1 ? ' is' : 's are') + ' not on the master.' : 'Every part is on the master.'}`;
+      this.offerBomUndoToast(msg, unknown ? 'info' : 'success');
       if (by) DB.logActivity(by, 'Upload Product BOM', 'Product Management', `Initial BOM ${file.name} (${parsed.length} lines) uploaded for ${p.modelNumber}`);
       this.renderProducts();
     };
@@ -973,6 +1421,7 @@ const Engineering = {
   },
 
   renderProductBom() {
+    this.updateBomUndoButtons();
     const p = this.selectedProduct();
     if (!p) return;
     const lines = this.productLines(p.modelNumber);
@@ -1032,7 +1481,13 @@ const Engineering = {
     const line = DB.productBomLines.find(l => l.id === id);
     if (!line) return;
     if (this.onMaster(line.partNumber, '')) {
-      toast(line.partNumber + ' is already on the master.', 'info');
+      const n = this.syncBomMetadataToMaster([line]);
+      if (n) {
+        DB.save();
+        toast(`${line.partNumber} already on master — description synced (${n} row${n === 1 ? '' : 's'}). Qty unchanged.`, 'success');
+      } else {
+        toast(line.partNumber + ' is already on the master.', 'info');
+      }
       this.renderProducts();
       return;
     }
@@ -1203,12 +1658,15 @@ const Engineering = {
       const rows = await this.readSheet(file);
       const parsed = [];
       rows.forEach(row => {
-        const partNumber = this.pick(row, ['code', 'itemcode', 'stockcode', 'partnumber', 'partno', 'pn']);
+        const partNumber = this.pick(row, [
+          'code', 'itemcode', 'stockcode', 'partnumber', 'part no', 'pn',
+          'inventorynumber', 'stocknumber', 'itemnumber'
+        ]);
         if (!partNumber) return;
         parsed.push({
           partNumber,
-          description: this.pick(row, ['description', 'desc', 'name']),
-          qty: this.num(this.pick(row, ['qty', 'quantity', 'onhand', 'unposted', 'qtyonhand', 'soh']))
+          description: this.pick(row, ['description', 'partdescription', 'desc', 'name']),
+          qty: this.num(this.pick(row, ['qty', 'quantity', 'onhand', 'unposted', 'qtyonhand', 'soh', 'on hand']))
         });
       });
       this._pastelRows = parsed;

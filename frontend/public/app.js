@@ -8,10 +8,13 @@
 // ============================================
 // CONSTANTS
 // ============================================
-const JOB_TYPES = ['A','B','C','D','E','F','G','H','I','J','K','L','M','N','O','P','R','W'];
+const JOB_TYPES = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
 const INVENTORY_CATEGORIES = ['Production Inventory', 'Service Inventory', 'Legacy Inventory'];
-const JOB_CATEGORIES = INVENTORY_CATEGORIES;
+/** Job Category = letter codes A–Z (formerly labelled Job Type). */
+const JOB_CATEGORIES = JOB_TYPES;
 const STOCK_CATEGORIES = INVENTORY_CATEGORIES;
+/** Part / BOM disciplines (master list; editable via settings.disciplines). */
+const DEFAULT_DISCIPLINES = ['Mechanical', 'C&I', 'Electrical', 'Structural', 'Hydraulic', 'Pneumatic', 'Other'];
 const DEFAULT_STORAGE_LOCATIONS = [
   'Production Hanel 1 (105 Workshop)',
   'Production Hanel 2 (105 Workshop)',
@@ -33,7 +36,26 @@ function normaliseStockCategory(raw) {
   return '';
 }
 
+/** Normalise a job letter-category (A–Z). Legacy Production/Service values are ignored. */
+function normaliseJobLetter(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  if (/production|service|legacy|inventory/i.test(s)) return '';
+  if (/^[A-Za-z]$/.test(s)) return s.toUpperCase();
+  // Spreadsheet may say "Category A" / "Type B"
+  const m = s.match(/(?:^|\b)([A-Za-z])(?:\b|$)/);
+  if (m && JOB_TYPES.includes(m[1].toUpperCase())) return m[1].toUpperCase();
+  return '';
+}
+
+/** @deprecated inventory-style job category — prefer normaliseJobLetter for jobs */
 const normaliseJobCategory = normaliseStockCategory;
+
+function getDisciplines() {
+  const custom = DB.settings && Array.isArray(DB.settings.disciplines) ? DB.settings.disciplines : null;
+  const list = (custom && custom.length ? custom : DEFAULT_DISCIPLINES).map(d => String(d || '').trim()).filter(Boolean);
+  return list.length ? [...new Set(list)] : [...DEFAULT_DISCIPLINES];
+}
 
 function stockCategoryClass(c) {
   const n = normaliseStockCategory(c) || c;
@@ -146,16 +168,22 @@ const DB = {
 
   normalizeCategories() {
     if (Array.isArray(this.jobs)) {
-      this.jobs = this.jobs.map(j => ({
-        ...j,
-        category: normaliseJobCategory(j.category) || j.category || 'Production Inventory'
-      }));
+      this.jobs = this.jobs.map(j => {
+        const letter = normaliseJobLetter(j.jobType) || normaliseJobLetter(j.category) || j.jobType || 'A';
+        return {
+          ...j,
+          jobType: letter,
+          // Legacy inventory-style category no longer used on jobs
+          category: j.category && !normaliseStockCategory(j.category) ? '' : (j.category || '')
+        };
+      });
     }
     if (Array.isArray(this.stock)) {
       this.stock = this.stock.map(s => ({
         ...s,
         stockCategory: normaliseStockCategory(s.stockCategory) || s.stockCategory || 'Production Inventory',
-        jobCategory: s.jobCategory ? (normaliseJobCategory(s.jobCategory) || s.jobCategory) : s.jobCategory
+        // Job Category on stock is letter A–Z (aligned with jobs); drop legacy Production/Service values
+        jobCategory: normaliseJobLetter(s.jobCategory) || ''
       }));
     }
   },
@@ -260,16 +288,16 @@ const DB = {
     }
     if (!this.jobs.length) {
       this.jobs = [
-        { id: uid(), jobNumber: 'JOB-001', jobDescription: 'Racking Installation - Site A', jobType: 'A', orderConfirmation: 'OC-2024-001', category: 'Production Inventory', status: 'Active', createdAt: new Date().toISOString() },
-        { id: uid(), jobNumber: 'JOB-002', jobDescription: 'Service & Maintenance - Warehouse B', jobType: 'B', orderConfirmation: 'OC-2024-002', category: 'Service Inventory', status: 'Active', createdAt: new Date().toISOString() },
-        { id: uid(), jobNumber: 'JOB-003', jobDescription: 'Vertical Storage Project', jobType: 'C', orderConfirmation: 'OC-2024-003', category: 'Production Inventory', status: 'On Hold', createdAt: new Date().toISOString() },
+        { id: uid(), jobNumber: 'JOB-001', jobDescription: 'Racking Installation - Site A', jobType: 'A', orderConfirmation: 'OC-2024-001', category: '', status: 'Active', createdAt: new Date().toISOString() },
+        { id: uid(), jobNumber: 'JOB-002', jobDescription: 'Service & Maintenance - Warehouse B', jobType: 'B', orderConfirmation: 'OC-2024-002', category: '', status: 'Active', createdAt: new Date().toISOString() },
+        { id: uid(), jobNumber: 'JOB-003', jobDescription: 'Vertical Storage Project', jobType: 'C', orderConfirmation: 'OC-2024-003', category: '', status: 'On Hold', createdAt: new Date().toISOString() },
       ];
     }
     if (!this.stock.length) {
       this.stock = [
         { id: uid(), stockNumber: 'STK-001', partNumber: 'PN-4512', partDescription: 'Steel Bracket 200mm', serialNumber: '', quantity: 45, stockCategory: 'Production Inventory', storageLocation: 'Production Hanel 1 (105 Workshop)', trayBin: 'A1', poNumber: 'PO-2024-001', jobNumber: '', jobCategory: '', createdAt: new Date().toISOString() },
         { id: uid(), stockNumber: 'STK-002', partNumber: 'PN-7834', partDescription: 'Drive Belt Assembly', serialNumber: 'SN-001234', quantity: 3, stockCategory: 'Service Inventory', storageLocation: 'Service Stock Storage (107 Storage)', trayBin: 'B2', poNumber: 'PO-2024-002', jobNumber: '', jobCategory: '', createdAt: new Date().toISOString() },
-        { id: uid(), stockNumber: 'STK-003', partNumber: 'PN-1122', partDescription: 'Control Panel Unit', serialNumber: 'SN-CP-001', quantity: 2, stockCategory: 'Production Inventory', storageLocation: 'Roboware Hanel 1 (107 Workshop)', trayBin: 'C1', poNumber: 'PO-2024-003', jobNumber: 'JOB-001', jobCategory: 'Production Inventory', createdAt: new Date().toISOString() },
+        { id: uid(), stockNumber: 'STK-003', partNumber: 'PN-1122', partDescription: 'Control Panel Unit', serialNumber: 'SN-CP-001', quantity: 2, stockCategory: 'Production Inventory', storageLocation: 'Roboware Hanel 1 (107 Workshop)', trayBin: 'C1', poNumber: 'PO-2024-003', jobNumber: 'JOB-001', jobCategory: 'A', createdAt: new Date().toISOString() },
         { id: uid(), stockNumber: 'STK-004', partNumber: 'PN-9900', partDescription: 'Hydraulic Seal Kit', serialNumber: '', quantity: 12, stockCategory: 'Service Inventory', storageLocation: 'Service Stock Storage (107 Storage)', trayBin: 'B4', poNumber: 'PO-2024-004', jobNumber: '', jobCategory: '', createdAt: new Date().toISOString() },
         { id: uid(), stockNumber: 'STK-005', partNumber: 'PN-3300', partDescription: 'Motor 1.5kW', serialNumber: 'SN-MTR-007', quantity: 1, stockCategory: 'Production Inventory', storageLocation: 'Production Workshop Shelves (105 Workshop)', trayBin: 'D3', poNumber: 'PO-2024-005', jobNumber: '', jobCategory: '', createdAt: new Date().toISOString() },
       ];
@@ -278,7 +306,15 @@ const DB = {
       this.logActivity('System', 'Initialized', 'App', 'ManageIT initialized with demo data');
     }
     if (!this.settings.company) {
-      this.settings = { company: 'Storage Management Systems (PTY) Ltd', lowStockThreshold: 5, lowStockAlert: true, activityLog: true };
+      this.settings = {
+        company: 'Storage Management Systems (PTY) Ltd',
+        lowStockThreshold: 5,
+        lowStockAlert: true,
+        activityLog: true,
+        disciplines: [...DEFAULT_DISCIPLINES]
+      };
+    } else if (!Array.isArray(this.settings.disciplines) || !this.settings.disciplines.length) {
+      this.settings.disciplines = [...DEFAULT_DISCIPLINES];
     }
     if (!this.assets.length) {
       this.assets = [
@@ -367,6 +403,16 @@ function normalizeSalNumber(sal) {
 function isValidSalNumber(sal) {
   const normalized = normalizeSalNumber(sal);
   return normalized.length >= 1 && normalized.length <= 20 && /^[A-Za-z0-9._-]+$/.test(normalized);
+}
+
+// Shared stock qty helpers (used by Stock-IT, Reports, audit-workflow, excel-export)
+function stockQty(s) {
+  const n = Number(s?.quantity);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function stockOnHandItems() {
+  return DB.stock.filter(s => stockQty(s) > 0);
 }
 
 // ============================================
@@ -709,6 +755,7 @@ document.getElementById('loginBtn').addEventListener('click', login);
 
 // ============================================
 // PORTALS
+// Screen modules live under frontend/public/portals/<portal>/ — see portals/README.md
 // ============================================
 let activePortal = null;
 
@@ -918,6 +965,7 @@ function refreshPage(pageId) {
     case 'stockithome': renderStockITHome(); break;
     case 'inventorylist': renderInventoryList(); break;
     case 'dashboard': renderDashboard(); break;
+    case 'quickactions': if (typeof renderQuickActions === 'function') renderQuickActions(); break;
     case 'jobmanagement': renderJobList(); break;
     case 'generalstock': renderStockList(); ManageITPerms.applyStockFormFields(); break;
     case 'jobstock': renderJobStockTable(); break;
@@ -949,11 +997,20 @@ function refreshPage(pageId) {
 function populateSelects() {
   qsa('#fJobType, #trFJobType').forEach(sel => { sel.innerHTML = UI.jobTypeOptions(); });
   const jtFilter = document.getElementById('jobTypeFilter');
-  if (jtFilter) jtFilter.innerHTML = '<option value="">All Types</option>' + JOB_TYPES.map(t => `<option value="${UI.esc(t)}">${UI.esc(UI.jobTypeLabel(t))}</option>`).join('');
+  if (jtFilter) jtFilter.innerHTML = '<option value="">All Categories</option>' + JOB_TYPES.map(t => `<option value="${UI.esc(t)}">${UI.esc(UI.jobTypeLabel(t))}</option>`).join('');
 
-  // Job categories
-  const catOpts = '<option value="">Select category…</option>' + JOB_CATEGORIES.map(c => `<option>${c}</option>`).join('');
-  qsa('#fJobCategory, #fJobCatStock, #biFJobCat, #boFJobCat, #trFJobCat').forEach(sel => { sel.innerHTML = catOpts; });
+  // Job Category (A–Z) on stock / transaction forms
+  const catOpts = '<option value="">Select category…</option>' + JOB_CATEGORIES.map(c => `<option value="${UI.esc(c)}">${UI.esc(c)}</option>`).join('');
+  qsa('#fJobCatStock, #biFJobCat, #boFJobCat, #trFJobCat').forEach(sel => { sel.innerHTML = catOpts; });
+
+  // BOM / product discipline master
+  const discOpts = getDisciplines().map(d => `<option value="${UI.esc(d)}">${UI.esc(d)}</option>`).join('');
+  qsa('#bomDiscipline, #productBomDiscipline').forEach(sel => {
+    if (!sel) return;
+    const cur = sel.value;
+    sel.innerHTML = discOpts;
+    if (cur && [...sel.options].some(o => o.value === cur)) sel.value = cur;
+  });
 
   // Stock / inventory categories
   const stockCatOpts = STOCK_CATEGORIES.map(c => `<option value="${UI.esc(c)}">${UI.esc(c)}</option>`).join('');
@@ -979,35 +1036,9 @@ function refreshStorageSelects() {
 }
 
 // ============================================
-// DASHBOARD & HOME
+// PORTAL HUB (ManageIT home)
+// Screen renders live under portals/<portal>/
 // ============================================
-function renderLowStockAlerts() {
-  const lowThreshold = DB.settings.lowStockThreshold || 5;
-  const lowItems = DB.stock.filter(s => stockQty(s) > 0 && stockQty(s) < lowThreshold);
-  const outItems = DB.stock.filter(s => stockQty(s) <= 0);
-  const count = lowItems.length + outItems.length;
-  const desc = count
-    ? `${lowItems.length} low inventory · ${outItems.length} out of inventory (threshold: ${lowThreshold})`
-    : '';
-
-  ['homeLowStockAlert', 'dashboardLowStockAlert'].forEach(id => {
-    const el = document.getElementById(id);
-    if (!el) return;
-    if (count > 0) {
-      el.classList.remove('hidden');
-      const titleEl = el.querySelector('[id$="LowStockTitle"]');
-      const descEl = el.querySelector('[id$="LowStockDesc"]');
-      if (titleEl) titleEl.textContent = `${count} item${count > 1 ? 's' : ''} need attention`;
-      if (descEl) descEl.textContent = desc;
-    } else {
-      el.classList.add('hidden');
-    }
-  });
-  if (count > 0 && typeof hydrateIcons === 'function') {
-    hydrateIcons(document.getElementById('homeLowStockAlert'));
-  }
-}
-
 function renderPortalHub() {
   const dateEl = document.getElementById('homeDate');
   if (dateEl) {
@@ -1020,2454 +1051,6 @@ function renderPortalHub() {
   ManageITPerms.applyNav();
 }
 
-function renderStockITHome() {
-  renderLowStockAlerts();
-  const dateEl = document.getElementById('stockitHomeDate');
-  if (dateEl) {
-    dateEl.textContent = new Date().toLocaleDateString(undefined, {
-      weekday: 'long', year: 'numeric', month: 'long', day: 'numeric'
-    });
-  }
-  if (typeof hydrateIcons === 'function') hydrateIcons(document.getElementById('page-stockithome'));
-}
-
-function renderHome() { renderStockITHome(); }
-
-function renderInventoryList() {
-  const q = val('invListSearch').toLowerCase();
-  const cf = val('invListCatFilter');
-  const items = DB.stock.filter(s =>
-    (!q || s.stockNumber.toLowerCase().includes(q) || s.partDescription.toLowerCase().includes(q)) &&
-    (!cf || s.stockCategory === cf)
-  );
-  const body = document.getElementById('invListTableBody');
-  if (!body) return;
-  if (!items.length) {
-    body.innerHTML = '<tr class="table-empty"><td colspan="10">No inventory items found</td></tr>';
-    return;
-  }
-  body.innerHTML = items.map(s => `
-    <tr>
-      <td><strong>${UI.esc(s.stockNumber)}</strong></td>
-      <td>${UI.esc(s.partNumber || '—')}</td>
-      <td>${UI.esc(s.partDescription)}</td>
-      <td>${UI.esc(invLabel(s.stockCategory || '—'))}</td>
-      <td class="${s.quantity < (DB.settings.lowStockThreshold||5) ? 'qty-low' : 'qty-ok'}">${s.quantity}</td>
-      <td>${s.jobNumber ? `<span class="list-item-badge badge-user">${UI.esc(s.jobNumber)}</span>` : '—'}</td>
-      <td>${UI.esc(s.storageLocation || '—')}</td>
-      <td>${UI.esc(s.trayBin || '—')}</td>
-      <td>${UI.esc(s.serialNumber || '—')}</td>
-      <td><button class="btn btn-sm btn-outline" onclick="viewStockRegister('${s.id}')">Register</button></td>
-    </tr>
-  `).join('');
-}
-
-function toggleActivityFeed() {
-  UI.activityExpanded = !UI.activityExpanded;
-  const btn = document.getElementById('activityShowMoreBtn');
-  if (btn) btn.textContent = UI.activityExpanded ? 'Show less activity' : 'Show more activity';
-  renderDashboard();
-}
-
-function renderDashboard() {
-  const lowThreshold = DB.settings.lowStockThreshold || 5;
-  document.getElementById('statTotalStock').textContent = DB.stock.length;
-  document.getElementById('statLowStock').textContent = DB.stock.filter(s => stockQty(s) > 0 && stockQty(s) < lowThreshold).length;
-  const lowLabel = document.getElementById('statLowStockLabel');
-  if (lowLabel) lowLabel.textContent = `Low Inventory Alerts (<${lowThreshold})`;
-  document.getElementById('statActiveJobs').textContent = DB.jobs.filter(j => j.status === 'Active').length;
-  document.getElementById('statTotalUsers').textContent = DB.users.length;
-  document.getElementById('statOutOfStock').textContent = DB.stock.filter(s => stockQty(s) <= 0).length;
-  document.getElementById('statStorageLocations').textContent = DB.storageLocations.length || DEFAULT_STORAGE_LOCATIONS.length;
-  renderLowStockAlerts();
-
-  const feed = document.getElementById('activityFeed');
-  const limit = UI.activityExpanded ? 50 : UI.activityLimit;
-  const items = DB.activity.slice(0, limit);
-  const meta = document.getElementById('activityFeedMeta');
-  if (meta) meta.textContent = UI.activityExpanded ? `Showing ${items.length} events` : 'Last 10 events';
-  const moreWrap = document.getElementById('activityShowMoreWrap');
-  if (moreWrap) moreWrap.classList.toggle('hidden', DB.activity.length <= UI.activityLimit);
-
-  if (!items.length) {
-    feed.innerHTML = emptyState('inbox', 'No activity yet');
-    return;
-  }
-  const dotClass = a => {
-    const t = a.actionPerformed.toLowerCase();
-    if (t.includes('login')) return 'login';
-    if (t.includes('add') || t.includes('book in') || t.includes('create')) return 'add';
-    if (t.includes('edit') || t.includes('update') || t.includes('transfer')) return 'edit';
-    if (t.includes('delete') || t.includes('book out')) return 'delete';
-    return 'default';
-  };
-  const actionIcon = a => {
-    const t = a.actionPerformed.toLowerCase();
-    if (t.includes('login')) return icon('key', 16, '');
-    if (t.includes('book in')) return icon('download', 16, '');
-    if (t.includes('book out')) return icon('upload', 16, '');
-    if (t.includes('transfer')) return icon('refresh', 16, '');
-    if (t.includes('add') || t.includes('create')) return icon('plus', 16, '');
-    if (t.includes('delete')) return icon('trash', 16, '');
-    if (t.includes('edit') || t.includes('update')) return icon('edit', 16, '');
-    return icon('pin', 16, '');
-  };
-  feed.innerHTML = items.map(a => `
-    <div class="activity-item">
-      <div class="activity-dot ${dotClass(a)}" aria-hidden="true">${actionIcon(a)}</div>
-      <div class="activity-info">
-        <div class="activity-title">${UI.esc(a.userName)} — ${UI.esc(a.actionPerformed)}</div>
-        <div class="activity-desc">${UI.esc(a.activityDescription)}</div>
-      </div>
-      <div class="activity-time">
-        <div class="activity-time-relative">${UI.formatRelativeTime(a.timestamp)}</div>
-        <div style="font-size:10px;color:var(--text-light)">${fmtDateTime(a.timestamp)}</div>
-      </div>
-    </div>
-  `).join('');
-}
-
-// ============================================
-// JOB MANAGEMENT
-// ============================================
-function clearJobFilters() {
-  setVal('jobSearch', '');
-  setVal('jobTypeFilter', '');
-  renderJobList();
-}
-
-function renderJobList() {
-  const q = val('jobSearch').toLowerCase();
-  const typeF = val('jobTypeFilter');
-  const total = DB.jobs.length;
-  let items = DB.jobs.filter(j =>
-    (!q || j.jobNumber.toLowerCase().includes(q) || j.jobDescription.toLowerCase().includes(q)) &&
-    (!typeF || j.jobType === typeF)
-  );
-  document.getElementById('jobCount').textContent = items.length + ' records';
-  const list = document.getElementById('jobList');
-  if (!total) {
-    list.innerHTML = UI.emptyListState('clipboard', 'jobs', 'jobForm', '+ Add Job');
-    return;
-  }
-  if (!items.length) {
-    list.innerHTML = UI.noResultsState('clipboard', 'clearJobFilters');
-    return;
-  }
-  const statusColor = s => ({ Active: 'badge-active', 'On Hold': 'badge-user', Completed: 'badge-admin', Cancelled: 'badge-inactive' }[s] || 'badge-inactive');
-  list.innerHTML = items.map(j => `
-    <div class="list-item ${selectedJobId === j.id ? 'selected' : ''}" role="option" aria-selected="${selectedJobId === j.id}" tabindex="0" data-id="${UI.esc(j.id)}" onclick="selectJob('${UI.esc(j.id)}')" onkeydown="if(event.key==='Enter')selectJob('${UI.esc(j.id)}')">
-      <div class="list-item-avatar" title="${UI.esc(UI.jobTypeDescription(j.jobType) || j.jobType)}">${UI.esc(j.jobType || '?')}</div>
-      <div class="list-item-info">
-        <div class="list-item-primary">${UI.esc(j.jobNumber)}</div>
-        <div class="list-item-secondary">${UI.esc(j.jobDescription)}</div>
-      </div>
-      <span class="list-item-badge ${statusColor(j.status)}">${UI.esc(j.status)}</span>
-    </div>
-  `).join('');
-}
-
-function selectJob(id) {
-  if (selectedJobId === id) return;
-  FormDirty.guard('jobForm', () => applySelectJob(id));
-}
-
-function applySelectJob(id) {
-  selectedJobId = id;
-  const job = DB.jobs.find(j => j.id === id);
-  if (!job) return;
-  FormDirty.clear('jobForm');
-  show(document.getElementById('jobFormContent'));
-  hide(document.getElementById('jobFormEmpty'));
-  document.getElementById('jobFormTitle').textContent = 'Edit Job';
-  document.getElementById('jobFormSub').textContent = job.jobNumber;
-  document.getElementById('jobFormBadge').textContent = 'EDIT';
-  document.getElementById('jobFormBadge').className = 'form-mode-badge edit';
-  setVal('fJobNumber', job.jobNumber);
-  setVal('fJobType', job.jobType);
-  setVal('fJobDesc', job.jobDescription);
-  setVal('fJobOrderConf', job.orderConfirmation);
-  setVal('fJobCategory', job.category);
-  setVal('fJobStatus', job.status);
-  show(document.getElementById('jobDeleteBtn'));
-  renderJobList();
-  UI.scrollToPanel('jobFormPanel');
-}
-
-function jobForm(mode) {
-  FormDirty.guard('jobForm', () => {
-    selectedJobId = null;
-    FormDirty.clear('jobForm');
-    show(document.getElementById('jobFormContent'));
-    hide(document.getElementById('jobFormEmpty'));
-    document.getElementById('jobFormTitle').textContent = 'Add Job';
-    document.getElementById('jobFormSub').textContent = 'Fill in the details below';
-    document.getElementById('jobFormBadge').textContent = 'NEW';
-    document.getElementById('jobFormBadge').className = 'form-mode-badge add';
-    ['fJobNumber','fJobDesc','fJobOrderConf'].forEach(id => setVal(id,''));
-    setVal('fJobType',''); setVal('fJobCategory',''); setVal('fJobStatus','Active');
-    hide(document.getElementById('jobDeleteBtn'));
-    renderJobList();
-    UI.scrollToPanel('jobFormPanel');
-    document.getElementById('fJobNumber')?.focus();
-  });
-}
-
-function jobFormClear() {
-  selectedJobId = null;
-  FormDirty.clear('jobForm');
-  hide(document.getElementById('jobFormContent'));
-  show(document.getElementById('jobFormEmpty'));
-  renderJobList();
-}
-
-async function saveJob() {
-  UI.clearFormErrors(['fJobNumber', 'fJobType', 'fJobDesc']);
-  const valid = UI.validateRequired([
-    { id: 'fJobNumber', message: 'Enter a job number' },
-    { id: 'fJobType', message: 'Select a job type' },
-    { id: 'fJobDesc', message: 'Enter a job description' }
-  ]);
-  if (!valid) return toast('Please fix the highlighted fields', 'error');
-
-  const jobNumber = val('fJobNumber');
-  const jobType = val('fJobType');
-  const jobDesc = val('fJobDesc');
-  const jobPayload = {
-    jobNumber,
-    jobType,
-    jobDescription: jobDesc,
-    orderConfirmation: val('fJobOrderConf'),
-    category: val('fJobCategory'),
-    status: val('fJobStatus') || 'Active'
-  };
-
-  const btn = document.getElementById('jobSaveBtn');
-  await UI.withButtonLoading(btn, 'Saving…', async () => {
-    if (DB.useApi && DB._apiReady && ManageITApi.getToken()) {
-      if (selectedJobId) {
-        const updated = await ManageITApi.updateJob(selectedJobId, jobPayload);
-        const idx = DB.jobs.findIndex(j => j.id === selectedJobId);
-        if (idx >= 0) DB.jobs[idx] = updated;
-        DB.logActivity(currentUser.firstName + ' ' + currentUser.lastName, 'Edit Job', 'Job Management', `Updated job ${jobNumber}`);
-        toast('Job updated successfully', 'success');
-      } else {
-        const created = await ManageITApi.createJob(jobPayload);
-        DB.jobs.push(created);
-        DB.logActivity(currentUser.firstName + ' ' + currentUser.lastName, 'Add Job', 'Job Management', `Created job ${jobNumber}`);
-        toast('Job added successfully', 'success');
-      }
-      DB.cacheLocal();
-      FormDirty.clear('jobForm');
-      renderJobList();
-      renderJobStockTable();
-      return;
-    }
-
-    if (selectedJobId) {
-      const idx = DB.jobs.findIndex(j => j.id === selectedJobId);
-      DB.jobs[idx] = { ...DB.jobs[idx], ...jobPayload };
-      DB.logActivity(currentUser.firstName + ' ' + currentUser.lastName, 'Edit Job', 'Job Management', `Updated job ${jobNumber}`);
-      toast('Job updated successfully', 'success');
-    } else {
-      if (DB.jobs.find(j => j.jobNumber === jobNumber)) return toast('Job number already exists', 'error');
-      DB.jobs.push({ id: uid(), ...jobPayload, createdAt: new Date().toISOString() });
-      DB.logActivity(currentUser.firstName + ' ' + currentUser.lastName, 'Add Job', 'Job Management', `Created job ${jobNumber}`);
-      toast('Job added successfully', 'success');
-    }
-    FormDirty.clear('jobForm');
-    DB.save();
-    renderJobList();
-    renderJobStockTable();
-  }).catch(err => toast(err.message || 'Failed to save job', 'error'));
-}
-
-function deleteJobConfirm() {
-  const job = DB.jobs.find(j => j.id === selectedJobId);
-  if (!job) return;
-  confirm('Delete Job', `Are you sure you want to delete job "${job.jobNumber} — ${job.jobDescription}"? This cannot be undone.`, 'Delete', 'btn-danger', async () => {
-    if (DB.useApi && DB._apiReady && ManageITApi.getToken()) {
-      try {
-        await ManageITApi.deleteJob(selectedJobId);
-        DB.jobs = DB.jobs.filter(j => j.id !== selectedJobId);
-        DB.logActivity(currentUser.firstName + ' ' + currentUser.lastName, 'Delete Job', 'Job Management', `Deleted job ${job.jobNumber}`);
-        DB.cacheLocal();
-        selectedJobId = null;
-        jobFormClear();
-        toast('Job deleted', 'success');
-        return;
-      } catch (err) {
-        toast(err.message || 'Failed to delete job', 'error');
-        return;
-      }
-    }
-    DB.jobs = DB.jobs.filter(j => j.id !== selectedJobId);
-    DB.logActivity(currentUser.firstName + ' ' + currentUser.lastName, 'Delete Job', 'Job Management', `Deleted job ${job.jobNumber}`);
-    DB.save(); selectedJobId = null; jobFormClear(); toast('Job deleted', 'success');
-  });
-}
-
-// ============================================
-// STOCK MANAGEMENT
-// ============================================
-function clearStockFilters() {
-  setVal('stockSearch', '');
-  setVal('stockCategoryFilter', '');
-  renderStockList();
-}
-
-function renderStockList() {
-  const q = val('stockSearch').toLowerCase();
-  const catF = val('stockCategoryFilter');
-  const total = DB.stock.length;
-  let items = DB.stock.filter(s =>
-    (!q || s.stockNumber.toLowerCase().includes(q) || (s.partDescription || '').toLowerCase().includes(q) || (s.partNumber || '').toLowerCase().includes(q)) &&
-    (!catF || s.stockCategory === catF)
-  );
-  document.getElementById('stockCount').textContent = items.length + ' records';
-  const list = document.getElementById('stockList');
-  const catClass = stockCategoryClass;
-  if (!total) {
-    list.innerHTML = UI.emptyListState('package', 'inventory items', 'stockForm', '+ Add Inventory Item');
-    return;
-  }
-  if (!items.length) {
-    list.innerHTML = UI.noResultsState('package', 'clearStockFilters');
-    return;
-  }
-  list.innerHTML = items.map(s => `
-    <div class="list-item ${selectedStockId === s.id ? 'selected' : ''}" role="option" aria-selected="${selectedStockId === s.id}" tabindex="0" onclick="selectStock('${UI.esc(s.id)}')">
-      <div class="list-item-avatar" style="font-size:11px">${UI.esc(s.stockNumber.slice(-4))}</div>
-      <div class="list-item-info">
-        <div class="list-item-primary">${UI.esc(s.stockNumber)}${s.jobNumber ? ` <span style="color:var(--blue);font-size:11px">[${UI.esc(s.jobNumber)}]</span>` : ''} — ${UI.esc(s.partDescription)}</div>
-        <div class="list-item-secondary">${UI.esc(s.partNumber || '—')} &nbsp;·&nbsp; Qty: <strong class="${s.quantity < (DB.settings.lowStockThreshold||5) ? 'qty-low' : 'qty-ok'}">${s.quantity}</strong></div>
-      </div>
-      <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex-shrink:0">
-        <span class="stock-badge ${catClass(s.stockCategory)}">${UI.esc(normaliseStockCategory(s.stockCategory) || s.stockCategory || '—')}</span>
-        <button type="button" class="btn btn-outline btn-sm" style="padding:2px 6px;font-size:10px" onclick="event.stopPropagation();viewStockRegister('${UI.esc(s.id)}')" title="Register">${icon('history', 14, '')}</button>
-      </div>
-    </div>
-  `).join('');
-}
-
-function selectStock(id) {
-  if (selectedStockId === id) return;
-  FormDirty.guard('stockForm', () => applySelectStock(id));
-}
-
-function applySelectStock(id) {
-  selectedStockId = id;
-  const s = DB.stock.find(x => x.id === id);
-  if (!s) return;
-  FormDirty.clear('stockForm');
-  show(document.getElementById('stockFormContent'));
-  hide(document.getElementById('stockFormEmpty'));
-  document.getElementById('stockFormTitle').textContent = 'Edit Inventory Item';
-  document.getElementById('stockFormSub').textContent = s.stockNumber;
-  document.getElementById('stockFormBadge').textContent = 'EDIT';
-  document.getElementById('stockFormBadge').className = 'form-mode-badge edit';
-  setSelectValueKeep('fStockCategory', s.stockCategory);
-  setVal('fStockNumber', s.stockNumber);
-  setVal('fPartNumber', s.partNumber);
-  setVal('fSerialNumber', s.serialNumber);
-  setVal('fPartDesc', s.partDescription);
-  setVal('fQty', s.quantity);
-  setVal('fPoNumber', s.poNumber);
-  setSelectValueKeep('fStorageLocation', s.storageLocation);
-  setVal('fTrayBin', s.trayBin);
-  setVal('fStockJobNum', s.jobNumber);
-  setSelectValueKeep('fJobCatStock', s.jobCategory);
-  show(document.getElementById('stockDeleteBtn'));
-  renderStockList();
-  UI.scrollToPanel('stockFormPanel');
-}
-
-function stockForm(mode) {
-  FormDirty.guard('stockForm', () => {
-    selectedStockId = null;
-    FormDirty.clear('stockForm');
-    show(document.getElementById('stockFormContent'));
-    hide(document.getElementById('stockFormEmpty'));
-    document.getElementById('stockFormTitle').textContent = 'Add Inventory Item';
-    document.getElementById('stockFormSub').textContent = 'Fill in the details below';
-    document.getElementById('stockFormBadge').textContent = 'NEW';
-    document.getElementById('stockFormBadge').className = 'form-mode-badge add';
-    ['fStockCategory','fStockNumber','fPartNumber','fSerialNumber','fPartDesc','fPoNumber','fStorageLocation','fTrayBin','fStockJobNum','fJobCatStock'].forEach(id => setVal(id,''));
-    setVal('fQty', 0);
-    hide(document.getElementById('stockDeleteBtn'));
-    renderStockList();
-    UI.scrollToPanel('stockFormPanel');
-    document.getElementById('fStockNumber')?.focus();
-  });
-}
-
-function stockFormClear() {
-  selectedStockId = null;
-  hide(document.getElementById('stockFormContent'));
-  show(document.getElementById('stockFormEmpty'));
-  renderStockList();
-}
-
-async function saveStock() {
-  if (!ManageITPerms.canEdit('StockNumber')) return toast('You have view-only access to inventory master data.', 'error');
-  UI.clearFormErrors(['fStockNumber', 'fPartDesc', 'fStockCategory']);
-  const valid = UI.validateRequired([
-    { id: 'fStockNumber', message: 'Enter an inventory number' },
-    { id: 'fPartDesc', message: 'Enter a part description' },
-    { id: 'fStockCategory', message: 'Select a category' }
-  ]);
-  if (!valid) return toast('Please fix the highlighted fields', 'error');
-
-  const stockNumber = val('fStockNumber');
-  const partDesc = val('fPartDesc');
-  const qty = parseInt(val('fQty')) || 0;
-  const cat = val('fStockCategory');
-  const stockPayload = {
-    stockNumber, stockCategory: cat, partNumber: val('fPartNumber'),
-    serialNumber: val('fSerialNumber'), partDescription: partDesc,
-    quantity: qty, poNumber: val('fPoNumber'), storageLocation: val('fStorageLocation'),
-    trayBin: val('fTrayBin'), jobNumber: val('fStockJobNum'), jobCategory: val('fJobCatStock')
-  };
-
-  const btn = document.getElementById('stockSaveBtn');
-  await UI.withButtonLoading(btn, 'Saving…', async () => {
-    if (DB.useApi && DB._apiReady && ManageITApi.getToken()) {
-      if (selectedStockId) {
-        const updated = await ManageITApi.updateStock(selectedStockId, stockPayload);
-        const idx = DB.stock.findIndex(s => s.id === selectedStockId);
-        if (idx >= 0) DB.stock[idx] = updated;
-        DB.logActivity(currentUser.firstName + ' ' + currentUser.lastName, 'Edit Stock', 'General Stock Management', `Updated stock ${stockNumber}`, stockNumber, qty);
-        toast('Inventory item updated', 'success');
-      } else {
-        const created = await ManageITApi.createStock(stockPayload);
-        DB.stock.push(created);
-        DB.logActivity(currentUser.firstName + ' ' + currentUser.lastName, 'Add Stock', 'General Stock Management', `Added stock ${stockNumber}`, stockNumber, qty);
-        toast('Inventory item added', 'success');
-      }
-      DB.cacheLocal();
-      FormDirty.clear('stockForm');
-      renderStockList();
-      return;
-    }
-
-    if (selectedStockId) {
-      const idx = DB.stock.findIndex(s => s.id === selectedStockId);
-      DB.stock[idx] = { ...DB.stock[idx], ...stockPayload };
-      DB.logActivity(currentUser.firstName + ' ' + currentUser.lastName, 'Edit Stock', 'General Stock Management', `Updated stock ${stockNumber}`, stockNumber, qty);
-      toast('Inventory item updated (saved locally)', 'success');
-    } else {
-      if (DB.stock.find(s => s.stockNumber === stockNumber)) { toast('Inventory number already exists', 'error'); throw new Error('duplicate'); }
-      DB.stock.push({ id: uid(), ...stockPayload, createdAt: new Date().toISOString() });
-      DB.logActivity(currentUser.firstName + ' ' + currentUser.lastName, 'Add Stock', 'General Stock Management', `Added stock ${stockNumber}`, stockNumber, qty);
-      toast('Inventory item added (saved locally)', 'success');
-    }
-    FormDirty.clear('stockForm');
-    DB.save();
-    renderStockList();
-  }).catch(err => { if (err.message !== 'duplicate') toast(err.message || 'Failed to save stock', 'error'); });
-}
-
-function deleteStockConfirm() {
-  const s = DB.stock.find(x => x.id === selectedStockId);
-  if (!s) return;
-  confirm('Delete Stock Item', `Delete stock item "${s.stockNumber} — ${s.partDescription}"?`, 'Delete', 'btn-danger', async () => {
-    if (DB.useApi && DB._apiReady && ManageITApi.getToken()) {
-      try {
-        await ManageITApi.deleteStock(selectedStockId);
-        DB.stock = DB.stock.filter(x => x.id !== selectedStockId);
-        DB.logActivity(currentUser.firstName + ' ' + currentUser.lastName, 'Delete Stock', 'General Stock', `Deleted ${s.stockNumber}`);
-        DB.cacheLocal();
-        selectedStockId = null;
-        stockFormClear();
-        toast('Stock item deleted', 'success');
-        return;
-      } catch (err) {
-        toast(err.message || 'Failed to delete stock item', 'error');
-        return;
-      }
-    }
-    DB.stock = DB.stock.filter(x => x.id !== selectedStockId);
-    DB.logActivity(currentUser.firstName + ' ' + currentUser.lastName, 'Delete Stock', 'General Stock', `Deleted ${s.stockNumber}`);
-    DB.save(); selectedStockId = null; stockFormClear(); toast('Stock item deleted', 'success');
-  });
-}
-
-// ============================================
-// JOB SPECIFIC STOCK TABLE
-// ============================================
-function renderJobStockTable() {
-  const q = val('jobStockSearch').toLowerCase();
-  const jobF = val('jobStockJobFilter');
-
-  // Populate job filter
-  const jf = document.getElementById('jobStockJobFilter');
-  const curVal = jf.value;
-  const jobsByNumber = new Map(DB.jobs.map(j => [j.jobNumber, j]));
-  const filterJobs = [...new Set(DB.jobs.map(j => j.jobNumber)
-    .concat(DB.stock.map(s => (s.jobNumber || '').trim()).filter(Boolean)))];
-  jf.innerHTML = '<option value="">All Jobs</option>' + filterJobs.map(n => `<option value="${UI.esc(n)}">${UI.esc(n)}${jobsByNumber.has(n) ? '' : ' (not in Job Management)'}</option>`).join('');
-  jf.value = curVal;
-
-  let items = DB.stock.filter(s => s.jobNumber && s.jobNumber.trim() &&
-    (!q || s.stockNumber.toLowerCase().includes(q) || (s.partDescription || '').toLowerCase().includes(q) || s.jobNumber.toLowerCase().includes(q)) &&
-    (!jobF || s.jobNumber === jobF)
-  );
-  const body = document.getElementById('jobStockTableBody');
-  if (!items.length) {
-    body.innerHTML = '<tr class="table-empty"><td colspan="9">No allocated inventory found</td></tr>';
-    return;
-  }
-  const statusBadge = job => {
-    if (!job) return '<span class="list-item-badge badge-inactive" title="This job number is not on Job Management (Master portal)">Not in Job Management</span>';
-    const cls = { Active: 'badge-active', 'On Hold': 'badge-user', Completed: 'badge-admin', Cancelled: 'badge-inactive' }[job.status] || 'badge-inactive';
-    return `<span class="list-item-badge ${cls}">${UI.esc(job.status || '—')}</span>`;
-  };
-  body.innerHTML = items.map(s => {
-    const job = jobsByNumber.get(s.jobNumber);
-    return `
-    <tr>
-      <td><strong>${UI.esc(s.stockNumber)}</strong></td>
-      <td>${UI.esc(s.partNumber || '—')}</td>
-      <td>${UI.esc(s.partDescription || '—')}</td>
-      <td><span class="list-item-badge badge-user">${UI.esc(s.jobNumber)}</span></td>
-      <td>${statusBadge(job)}</td>
-      <td>${UI.esc((job && job.category) || s.jobCategory || '—')}</td>
-      <td class="${s.quantity < (DB.settings.lowStockThreshold||5) ? 'qty-low' : 'qty-ok'}">${s.quantity}</td>
-      <td>${UI.esc(s.storageLocation || '—')}</td>
-      <td>${UI.esc(s.trayBin || '—')}</td>
-    </tr>`;
-  }).join('');
-}
-
-// ============================================
-// TRANSACTIONS (Book In / Out / Transfer)
-// ============================================
-
-// Tracks which stock item ID is currently bound to each transaction panel
-const txSelectedIds = { bookin: null, bookout: null, transfer: null, relocation: null, adjustment: null };
-let transferReverse = false;
-
-function txCommentValue(fieldId) {
-  return val(fieldId).trim();
-}
-
-function requireTransferComment() {
-  UI.clearFormErrors(['trFComment']);
-  const comment = txCommentValue('trFComment');
-  if (!comment) {
-    UI.setFieldError('trFComment', 'Comment/reason is required for job transfers');
-    toast('Enter a comment/reason for this transfer', 'error');
-    return null;
-  }
-  return comment;
-}
-
-function txQtyDisplay(t) {
-  if (t.type === 'Relocation') return String(t.quantity);
-  if (t.qtyBefore != null && t.qtyAfter != null) {
-    const diff = t.qtyAfter - t.qtyBefore;
-    if (diff === 0) return '0';
-    return `${diff > 0 ? '+' : ''}${Math.abs(diff)}`;
-  }
-  const outbound = t.type === 'Book Out' || t.type === 'Transfer OUT';
-  return `${outbound ? '-' : '+'}${t.quantity}`;
-}
-
-function txQtyColor(t) {
-  if (t.type === 'Relocation') return 'var(--text)';
-  if (t.qtyBefore != null && t.qtyAfter != null) {
-    const diff = t.qtyAfter - t.qtyBefore;
-    if (diff < 0) return 'var(--danger)';
-    if (diff > 0) return '#27ae60';
-    return 'var(--text-muted)';
-  }
-  return (t.type === 'Book Out' || t.type === 'Transfer OUT') ? 'var(--danger)' : '#27ae60';
-}
-
-function setTransactionTab(tab) {
-  const panelMap = { receipt: 'txReceipt', relocation: 'txRelocation', transfer: 'txTransfer', adjustment: 'txAdjustment', history: 'txHistory', bookin: 'txReceipt' };
-  const tabMap   = { receipt: 'tabReceipt', relocation: 'tabRelocation', transfer: 'tabTransfer', adjustment: 'tabAdjustment', history: 'tabHistory' };
-  Object.keys(panelMap).forEach(k => {
-    const panel = document.getElementById(panelMap[k]);
-    const tabBtn = document.getElementById(tabMap[k]);
-    if (panel) panel.classList.add('hidden');
-    if (tabBtn) tabBtn.classList.remove('active');
-  });
-  const key = tab === 'bookin' ? 'receipt' : tab;
-  const panel = document.getElementById(panelMap[key]);
-  const tabBtn = document.getElementById(tabMap[key]);
-  if (panel) panel.classList.remove('hidden');
-  if (tabBtn) tabBtn.classList.add('active');
-  if (key === 'history') renderTxHistory();
-  else renderTransactionLists();
-}
-
-function renderTransactionLists() {
-  renderBookInList(); renderTransferList(); renderRelocationList(); renderAdjustmentList();
-}
-
-// ---- Shared helpers ----
-// Chromium steps a focused number input on mouse wheel, so scrolling past a quantity field silently changes it.
-document.addEventListener('wheel', e => {
-  const t = e.target;
-  if (t instanceof HTMLInputElement && t.type === 'number' && t === document.activeElement) t.blur();
-}, { passive: true });
-
-function txStatusBar(elId, item, mode = 'bookin') {
-  const el = document.getElementById(elId);
-  if (!el) return;
-  if (!item) { el.style.display = 'none'; return; }
-  const low = DB.settings.lowStockThreshold || 5;
-  const isLow = item.quantity < low;
-  const bgColor = mode === 'bookin' ? '#e8f8f0' : isLow ? '#fdf0ef' : '#e8f8f0';
-  const borderColor = mode === 'bookin' ? '#27ae60' : isLow ? 'var(--danger)' : '#27ae60';
-  el.style.display = 'block';
-  el.style.background = bgColor;
-  el.style.borderColor = borderColor;
-  el.innerHTML = `
-    <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap">
-      <div><span style="color:var(--text-muted)">Inventory #</span> <strong>${item.stockNumber}</strong></div>
-      ${item.jobNumber ? `<div><span style="color:var(--text-muted)">Allocated to job</span> <strong style="color:var(--blue)">${UI.esc(item.jobNumber)}</strong></div>` : ''}
-      <div><span style="color:var(--text-muted)">Current Qty</span> <strong style="color:${isLow ? 'var(--danger)' : '#27ae60'}">${item.quantity}</strong></div>
-      <div><span style="color:var(--text-muted)">Location</span> <strong>${item.storageLocation || '—'}</strong></div>
-      ${item.trayBin ? `<div><span style="color:var(--text-muted)">Bin</span> <strong>${item.trayBin}</strong></div>` : ''}
-      <button class="btn btn-outline btn-sm" style="margin-left:auto" onclick="viewStockRegister('${item.id}')">${iconLabel('history', 'Register', 14)}</button>
-    </div>`;
-}
-
-// ---- BOOK IN ----
-function renderBookInList() {
-  const q = val('biSearch').toLowerCase();
-  const cf = val('biCatFilter');
-  const items = DB.stock.filter(s =>
-    (!q || s.stockNumber.toLowerCase().includes(q) || s.partDescription.toLowerCase().includes(q)) &&
-    (!cf || s.stockCategory === cf)
-  );
-  document.getElementById('biCount').textContent = items.length + ' records';
-  const catClass = stockCategoryClass;
-  document.getElementById('biList').innerHTML = items.length ? items.map(s => `
-    <div class="list-item ${txSelectedIds.bookin === s.id ? 'selected' : ''}" onclick="biSelectStock('${s.id}')">
-      <div class="list-item-avatar" style="font-size:11px">${s.stockNumber.slice(-4)}</div>
-      <div class="list-item-info">
-        <div class="list-item-primary">${s.stockNumber}</div>
-        <div class="list-item-secondary">${s.partDescription} — Qty: <strong>${s.quantity}</strong></div>
-      </div>
-      <span class="stock-badge ${catClass(s.stockCategory)}">${normaliseStockCategory(s.stockCategory) || s.stockCategory || '—'}</span>
-    </div>
-  `).join('') : emptyState('package', 'No items — new stock number will create a new record');
-}
-
-function biSelectStock(id) {
-  const s = DB.stock.find(x => x.id === id);
-  if (!s) return;
-  txSelectedIds.bookin = id;
-  setVal('biFStockNum', s.stockNumber);
-  setVal('biFPartNum', s.partNumber);
-  setVal('biFPartDesc', s.partDescription);
-  setVal('biFSerial', s.serialNumber);
-  refreshSerialSelect('biFSerial', s.serialNumber);
-  setVal('biFCategory', s.stockCategory);
-  setVal('biFStoreLoc', s.storageLocation);
-  setVal('biFTrayBin', s.trayBin);
-  setVal('biFJobNum', s.jobNumber);
-  setVal('biFJobCat', s.jobCategory);
-  txStatusBar('biStatusBar', s, 'bookin');
-  renderBookInList();
-}
-
-// Auto-lookup when user types a stock number (e.g. barcode scan)
-function biLookupStock() {
-  const num = val('biFStockNum').trim();
-  if (!num) { txSelectedIds.bookin = null; txStatusBar('biStatusBar', null); renderBookInList(); return; }
-  const s = DB.stock.find(x => x.stockNumber === num);
-  if (s) {
-    txSelectedIds.bookin = s.id;
-    setVal('biFPartNum', s.partNumber);
-    setVal('biFPartDesc', s.partDescription);
-    setVal('biFSerial', s.serialNumber);
-    refreshSerialSelect('biFSerial', s.serialNumber);
-    setVal('biFCategory', s.stockCategory);
-    setVal('biFStoreLoc', s.storageLocation);
-    setVal('biFTrayBin', s.trayBin);
-    setVal('biFJobNum', s.jobNumber);
-    setVal('biFJobCat', s.jobCategory);
-    txStatusBar('biStatusBar', s, 'bookin');
-  } else {
-    txSelectedIds.bookin = null;
-    const el = document.getElementById('biStatusBar');
-    el.style.display = 'block';
-    el.style.background = '#fff3e0';
-    el.style.borderColor = 'var(--warning)';
-    el.innerHTML = `<span class="icon-inline" style="color:var(--warning)">${icon('warning', 16, '')}<span>Stock number not found — a <strong>new stock record</strong> will be created on Book-In.</span></span>`;
-  }
-  renderBookInList();
-  updateTxSteps('bi', num ? 2 : 1);
-}
-
-function setBookInMode(mode) {
-  bookInMode = mode;
-  document.getElementById('biModeGeneral').classList.toggle('active', mode === 'general');
-  document.getElementById('biModeJob').classList.toggle('active', mode === 'job');
-  document.getElementById('biModeLabel').textContent = mode === 'job' ? 'Job allocation mode' : 'Production / Service Inventory mode';
-  qsa('.bi-job-field').forEach(el => el.style.display = mode === 'job' ? '' : 'none');
-}
-
-function updateTxSteps(prefix, step) {
-  [1, 2, 3].forEach(n => {
-    document.getElementById(`${prefix}Step${n}`)?.classList.toggle('active', n === step);
-  });
-}
-
-function submitBookIn() {
-  if (!ManageITPerms.canEdit('StockReceiving')) return toast('You do not have permission to book in stock.', 'error');
-  UI.clearFormErrors(['biFStockNum', 'biFQty']);
-  const stockNum = val('biFStockNum');
-  const qty = parseInt(val('biFQty')) || 0;
-  if (!stockNum) { UI.setFieldError('biFStockNum', 'Enter or scan an inventory number'); return toast('Enter an Inventory Number', 'error'); }
-  if (qty < 1) { UI.setFieldError('biFQty', 'Enter a valid quantity'); return toast('Enter a valid quantity', 'error'); }
-  updateTxSteps('bi', 3);
-
-  const btn = document.getElementById('biSubmitBtn');
-  UI.withButtonLoading(btn, 'Booking in…', async () => {
-  // Use bound ID if available, otherwise look up by stock number
-  let item = txSelectedIds.bookin ? DB.stock.find(s => s.id === txSelectedIds.bookin) : null;
-  if (!item) item = DB.stock.find(s => s.stockNumber === stockNum);
-
-  const qtyBefore = item ? item.quantity : 0;
-  const isNewStock = !item;
-
-  if (item) {
-    item.quantity += qty;
-    if (val('biFStoreLoc')) item.storageLocation = val('biFStoreLoc');
-    if (val('biFTrayBin')) item.trayBin = val('biFTrayBin');
-    if (val('biFPartNum')) item.partNumber = val('biFPartNum');
-    if (val('biFPartDesc')) item.partDescription = val('biFPartDesc');
-  } else {
-    item = {
-      id: uid(), stockNumber: stockNum, partNumber: val('biFPartNum'),
-      partDescription: val('biFPartDesc') || stockNum, serialNumber: val('biFSerial'),
-      quantity: qty, stockCategory: val('biFCategory') || 'Production Inventory',
-      storageLocation: val('biFStoreLoc'), trayBin: val('biFTrayBin'),
-      poNumber: val('biFPoNum'), jobNumber: val('biFJobNum'), jobCategory: val('biFJobCat'),
-      createdAt: new Date().toISOString()
-    };
-    DB.stock.push(item);
-  }
-
-  const tx = {
-    id: uid(), type: 'Receipt',
-    stockItemId: item.id, stockNumber: stockNum,
-    partNumber: item.partNumber, partDescription: item.partDescription,
-    quantity: qty, qtyBefore, qtyAfter: item.quantity,
-    storageLocation: val('biFStoreLoc') || item.storageLocation,
-    poNumber: val('biFPoNum'), jobNumber: val('biFJobNum'),
-    comment: txCommentValue('biFComment'),
-    userName: currentUser.firstName + ' ' + currentUser.lastName,
-    timestamp: new Date().toISOString()
-  };
-
-  if (isApiMode()) {
-    await persistStockItem(item, isNewStock);
-    await persistTransaction(tx);
-    DB.transactions.unshift(tx);
-    DB.cacheLocal();
-  } else {
-    DB.transactions.unshift(tx);
-    DB.save();
-  }
-
-  DB.logActivity(currentUser.firstName + ' ' + currentUser.lastName, 'Receipt', 'Inventory Transactions',
-    `Received ${qty} x ${stockNum} (bal: ${qtyBefore} → ${item.quantity})`, stockNum, qty);
-  UI.showTxSuccess('biSuccessBanner', `<strong>${UI.esc(stockNum)}</strong> · Qty now <strong>${item.quantity}</strong>${val('biFStoreLoc') ? ' · ' + UI.esc(val('biFStoreLoc')) : ''}${val('biFTrayBin') ? ' · Bin ' + UI.esc(val('biFTrayBin')) : ''}`);
-
-  txSelectedIds.bookin = item.id;
-  txStatusBar('biStatusBar', item, 'bookin');
-  setVal('biFQty', '');
-  setVal('biFComment', '');
-  updateTxSteps('bi', 1);
-  renderBookInList();
-  });
-}
-
-// ---- BOOK OUT ----
-function renderBookOutList() {
-  const q = val('boSearch').toLowerCase();
-  const cf = val('boCatFilter');
-  const items = DB.stock.filter(s =>
-    (!q || s.stockNumber.toLowerCase().includes(q) || s.partDescription.toLowerCase().includes(q)) &&
-    (!cf || s.stockCategory === cf)
-  );
-  document.getElementById('boCount').textContent = items.length + ' records';
-  const catClass = stockCategoryClass;
-  const low = DB.settings.lowStockThreshold || 5;
-  document.getElementById('boList').innerHTML = items.length ? items.map(s => `
-    <div class="list-item ${txSelectedIds.bookout === s.id ? 'selected' : ''}" onclick="boSelectStock('${s.id}')">
-      <div class="list-item-avatar" style="font-size:11px">${s.stockNumber.slice(-4)}</div>
-      <div class="list-item-info">
-        <div class="list-item-primary">${s.stockNumber}</div>
-        <div class="list-item-secondary">${s.partDescription} — Avail: <strong class="${s.quantity < low ? 'qty-low' : 'qty-ok'}">${s.quantity}</strong></div>
-      </div>
-      <span class="stock-badge ${catClass(s.stockCategory)}">${normaliseStockCategory(s.stockCategory) || s.stockCategory || '—'}</span>
-    </div>
-  `).join('') : emptyState('package', 'No stock available');
-}
-
-function boSelectStock(id) {
-  const s = DB.stock.find(x => x.id === id);
-  if (!s) return;
-  txSelectedIds.bookout = id;
-  setVal('boFStockNum', s.stockNumber);
-  setVal('boFPartNum', s.partNumber);
-  setVal('boFPartDesc', s.partDescription);
-  setVal('boFSerial', s.serialNumber);
-  refreshSerialSelect('boFSerial', s.serialNumber);
-  setVal('boFStoreLoc', s.storageLocation);
-  setVal('boFTrayBin', s.trayBin);
-  txStatusBar('boStatusBar', s, 'bookout');
-  renderBookOutList();
-}
-
-// Auto-lookup when typing / scanning
-function boLookupStock() {
-  const num = val('boFStockNum').trim();
-  if (!num) { txSelectedIds.bookout = null; txStatusBar('boStatusBar', null); renderBookOutList(); return; }
-  const s = DB.stock.find(x => x.stockNumber === num);
-  if (s) {
-    txSelectedIds.bookout = s.id;
-    setVal('boFPartNum', s.partNumber);
-    setVal('boFPartDesc', s.partDescription);
-    setVal('boFSerial', s.serialNumber);
-    refreshSerialSelect('boFSerial', s.serialNumber);
-    setVal('boFStoreLoc', s.storageLocation);
-    setVal('boFTrayBin', s.trayBin);
-    txStatusBar('boStatusBar', s, 'bookout');
-  } else {
-    txSelectedIds.bookout = null;
-    const el = document.getElementById('boStatusBar');
-    el.style.display = 'block';
-    el.style.background = '#fdf0ef';
-    el.style.borderColor = 'var(--danger)';
-    el.innerHTML = `<span class="icon-inline" style="color:var(--danger)">${icon('x', 16, '')}<span>Stock number "<strong>${num}</strong>" not found in register.</span></span>`;
-  }
-  renderBookOutList();
-}
-
-// Warn if qty entered exceeds available
-function boValidateQty() {
-  const item = txSelectedIds.bookout ? DB.stock.find(s => s.id === txSelectedIds.bookout) : null;
-  if (!item) return;
-  const qty = parseInt(val('boFQty')) || 0;
-  if (qty > item.quantity) toast(`Only ${item.quantity} available`, 'warning');
-}
-
-function setBookOutMode(mode) {
-  bookOutMode = mode;
-  document.getElementById('boModeGeneral').classList.toggle('active', mode === 'general');
-  document.getElementById('boModeJob').classList.toggle('active', mode === 'job');
-  document.getElementById('boModeLabel').textContent = mode === 'job' ? 'Job allocation mode' : 'Production / Service Inventory mode';
-  qsa('.bo-job-field').forEach(el => el.style.display = mode === 'job' ? '' : 'none');
-}
-
-function submitBookOut() {
-  if (!ManageITPerms.canEdit('StockIssuing')) return toast('You do not have permission to book out stock.', 'error');
-  UI.clearFormErrors(['boFStockNum', 'boFQty']);
-  const stockNum = val('boFStockNum');
-  const qty = parseInt(val('boFQty')) || 0;
-  if (!stockNum) { UI.setFieldError('boFStockNum', 'Select or enter a stock number'); return toast('Select or enter a Stock Number', 'error'); }
-  if (qty < 1) { UI.setFieldError('boFQty', 'Enter a valid quantity'); return toast('Enter a valid quantity', 'error'); }
-  updateTxSteps('bo', 3);
-
-  const btn = document.getElementById('boSubmitBtn');
-  UI.withButtonLoading(btn, 'Booking out…', async () => {
-  let item = txSelectedIds.bookout ? DB.stock.find(s => s.id === txSelectedIds.bookout) : null;
-  if (!item) item = DB.stock.find(s => s.stockNumber === stockNum);
-  if (!item) { toast('Stock item not found in register', 'error'); throw new Error('not found'); }
-  if (item.quantity < qty) { toast(`Insufficient stock — only ${item.quantity} available`, 'error'); throw new Error('insufficient'); }
-
-  const qtyBefore = item.quantity;
-  item.quantity -= qty;
-
-  const tx = {
-    id: uid(), type: 'Book Out',
-    stockItemId: item.id, stockNumber: item.stockNumber,
-    partNumber: item.partNumber, partDescription: item.partDescription,
-    quantity: qty, qtyBefore, qtyAfter: item.quantity,
-    storageLocation: item.storageLocation,
-    jobNumber: val('boFJobNum'), jobCategory: val('boFJobCat'),
-    userName: currentUser.firstName + ' ' + currentUser.lastName,
-    timestamp: new Date().toISOString()
-  };
-
-  if (isApiMode()) {
-    await persistStockItem(item, false);
-    await persistTransaction(tx);
-    DB.transactions.unshift(tx);
-    DB.cacheLocal();
-  } else {
-    DB.transactions.unshift(tx);
-    DB.save();
-  }
-
-  DB.logActivity(currentUser.firstName + ' ' + currentUser.lastName, 'Book Out', 'Inventory Transactions',
-    `Booked out ${qty} x ${item.stockNumber} (bal: ${qtyBefore} → ${item.quantity})`, item.stockNumber, qty);
-  UI.showTxSuccess('boSuccessBanner', `<strong>${UI.esc(item.stockNumber)}</strong> · Remaining <strong>${item.quantity}</strong>`);
-
-  txStatusBar('boStatusBar', item, 'bookout');
-  setVal('boFQty', '');
-  updateTxSteps('bo', 1);
-  renderBookOutList();
-  }).catch(err => { if (!['not found', 'insufficient'].includes(err.message)) toast(err.message, 'error'); });
-}
-
-// ---- RELOCATION ----
-function renderRelocationList() {
-  const q = val('relSearch').toLowerCase();
-  const items = DB.stock.filter(s =>
-    s.quantity > 0 && (!q || s.stockNumber.toLowerCase().includes(q) || s.partDescription.toLowerCase().includes(q))
-  );
-  const countEl = document.getElementById('relCount');
-  if (countEl) countEl.textContent = items.length + ' records';
-  const list = document.getElementById('relList');
-  if (!list) return;
-  list.innerHTML = items.length ? items.map(s => `
-    <div class="list-item ${txSelectedIds.relocation === s.id ? 'selected' : ''}" onclick="relSelectStock('${s.id}')">
-      <div class="list-item-info">
-        <div class="list-item-primary">${s.stockNumber}</div>
-        <div class="list-item-secondary">${s.partDescription} · ${s.storageLocation || '—'} · Qty ${s.quantity}</div>
-      </div>
-    </div>
-  `).join('') : emptyState('store', 'No inventory available to relocate');
-}
-
-function relSelectStock(id) {
-  const s = DB.stock.find(x => x.id === id);
-  if (!s) return;
-  txSelectedIds.relocation = id;
-  setVal('relFStockNum', s.stockNumber);
-  setVal('relFPartDesc', s.partDescription);
-  setVal('relFFromLoc', s.storageLocation);
-  setVal('relFFromBin', s.trayBin);
-  txStatusBar('relStatusBar', s, 'bookin');
-  renderRelocationList();
-}
-
-function relLookupStock() {
-  const num = val('relFStockNum').trim();
-  if (!num) { txSelectedIds.relocation = null; txStatusBar('relStatusBar', null); renderRelocationList(); return; }
-  const s = DB.stock.find(x => x.stockNumber === num && x.quantity > 0);
-  if (s) {
-    txSelectedIds.relocation = s.id;
-    setVal('relFPartDesc', s.partDescription);
-    setVal('relFFromLoc', s.storageLocation);
-    setVal('relFFromBin', s.trayBin);
-    txStatusBar('relStatusBar', s, 'bookin');
-  } else {
-    txSelectedIds.relocation = null;
-    txStatusBar('relStatusBar', null);
-    toast('Inventory item not found or has zero quantity', 'error');
-  }
-  renderRelocationList();
-}
-
-async function submitRelocation() {
-  if (!ManageITPerms.canEdit('StockTransfer')) return toast('You do not have permission to relocate inventory.', 'error');
-  const toLoc = val('relFToLoc');
-  const qty = parseInt(val('relFQty')) || 0;
-  if (!toLoc) return toast('Select a destination location', 'error');
-  if (qty < 1) return toast('Enter a valid quantity', 'error');
-  let item = txSelectedIds.relocation ? DB.stock.find(s => s.id === txSelectedIds.relocation) : null;
-  if (!item) item = DB.stock.find(s => s.stockNumber === val('relFStockNum').trim() && s.quantity > 0);
-  if (!item) return toast('Inventory item not found', 'error');
-  if (item.quantity < qty) return toast(`Insufficient quantity — only ${item.quantity} available`, 'error');
-
-  const fromLoc = item.storageLocation;
-  const fromBin = item.trayBin;
-  item.storageLocation = toLoc;
-  if (val('relFToBin')) item.trayBin = val('relFToBin');
-
-  const tx = {
-    id: uid(), type: 'Relocation',
-    stockItemId: item.id, stockNumber: item.stockNumber,
-    partDescription: item.partDescription, quantity: qty,
-    qtyBefore: item.quantity, qtyAfter: item.quantity,
-    storageLocation: toLoc, jobNumber: item.jobNumber || '—',
-    transferFrom: `${fromLoc || '—'}${fromBin ? ' / ' + fromBin : ''}`,
-    comment: txCommentValue('relFComment'),
-    userName: currentUser.firstName + ' ' + currentUser.lastName,
-    timestamp: new Date().toISOString()
-  };
-
-  if (isApiMode()) {
-    await persistStockItem(item, false);
-    await persistTransaction(tx);
-    DB.transactions.unshift(tx);
-    DB.cacheLocal();
-  } else {
-    DB.transactions.unshift(tx);
-    DB.save();
-  }
-  DB.logActivity(currentUser.firstName + ' ' + currentUser.lastName, 'Relocation', 'Inventory Transactions',
-    `Relocated ${qty} x ${item.stockNumber} to ${toLoc}`, item.stockNumber, qty);
-  toast(`Relocated to ${toLoc}`, 'success');
-  setVal('relFQty', ''); setVal('relFToBin', ''); setVal('relFComment', '');
-  renderRelocationList();
-}
-
-// ---- TRANSFER ----
-function renderTransferList() {
-  const jobList = document.getElementById('trDestJobList');
-  if (jobList) jobList.innerHTML = DB.jobs.map(j => `<option value="${UI.esc(j.jobNumber)}">${UI.esc(j.jobDescription || '')} · ${UI.esc(j.status || '')}</option>`).join('');
-  const q = val('trSearch').toLowerCase();
-  const items = DB.stock.filter(s =>
-    s.quantity > 0 &&
-    (!q || s.stockNumber.toLowerCase().includes(q) || s.partDescription.toLowerCase().includes(q))
-  );
-  document.getElementById('trCount').textContent = items.length + ' records';
-  document.getElementById('trList').innerHTML = items.length ? items.map(s => `
-    <div class="list-item ${txSelectedIds.transfer === s.id ? 'selected' : ''}" onclick="trSelectStock('${s.id}')">
-      <div class="list-item-avatar" style="font-size:11px">${s.stockNumber.slice(-4)}</div>
-      <div class="list-item-info">
-        <div class="list-item-primary">${s.stockNumber}${s.jobNumber ? ` <span style="color:var(--blue);font-size:11px">[${s.jobNumber}]</span>` : ''}</div>
-        <div class="list-item-secondary">${s.partDescription} — Avail: <strong>${s.quantity}</strong></div>
-      </div>
-    </div>
-  `).join('') : emptyState('package', 'No stock with qty &gt; 0');
-}
-
-function trSelectStock(id) {
-  const s = DB.stock.find(x => x.id === id);
-  if (!s) return;
-  txSelectedIds.transfer = id;
-  setVal('trFSource', s.stockNumber);
-  setVal('trFPartNum', s.partNumber);
-  setVal('trFPartDesc', s.partDescription);
-  setVal('trFSerial', s.serialNumber);
-  refreshSerialSelect('trFSerial', s.serialNumber);
-  setVal('trFJobCat', s.jobCategory);
-  txStatusBar('trStatusBar', s, 'bookout');
-  renderTransferList();
-}
-
-function trLookupStock() {
-  const num = val('trFSource').trim();
-  if (!num) { txSelectedIds.transfer = null; txStatusBar('trStatusBar', null); renderTransferList(); return; }
-  const s = DB.stock.find(x => x.stockNumber === num && x.quantity > 0);
-  if (s) {
-    txSelectedIds.transfer = s.id;
-    setVal('trFPartNum', s.partNumber);
-    setVal('trFPartDesc', s.partDescription);
-    setVal('trFSerial', s.serialNumber);
-    refreshSerialSelect('trFSerial', s.serialNumber);
-    setVal('trFJobCat', s.jobCategory);
-    txStatusBar('trStatusBar', s, 'bookout');
-  } else {
-    txSelectedIds.transfer = null;
-    const el = document.getElementById('trStatusBar');
-    el.style.display = 'block';
-    el.style.background = '#fdf0ef';
-    el.style.borderColor = 'var(--danger)';
-    el.innerHTML = `<span class="icon-inline" style="color:var(--danger)">${icon('x', 16, '')}<span>Stock number "<strong>${num}</strong>" not found or has zero quantity.</span></span>`;
-  }
-  renderTransferList();
-}
-
-function setTransferMode(mode) {
-  transferMode = mode;
-  document.getElementById('trModeGeneral')?.classList.toggle('active', mode === 'general');
-  document.getElementById('trModeJobJob')?.classList.toggle('active', mode === 'jobtojob');
-  updateTransferModeLabel();
-}
-
-function toggleTransferReverse() {
-  transferReverse = !!document.getElementById('trReverseToggle')?.checked;
-  updateTransferModeLabel();
-}
-
-function updateTransferModeLabel() {
-  const el = document.getElementById('trModeLabel');
-  if (!el) return;
-  if (transferReverse) {
-    el.textContent = transferMode === 'jobtojob' ? 'Reverse: Job → Job (return)' : 'Reverse: Job → Inventory';
-  } else if (transferMode === 'jobtojob') {
-    el.textContent = 'Job → Job allocation';
-  } else {
-    el.textContent = 'Inventory → Job allocation';
-  }
-}
-
-async function submitTransfer() {
-  if (transferReverse) return submitReverseTransfer();
-  if (!ManageITPerms.canEdit('StockTransfer')) return toast('You do not have permission to transfer stock.', 'error');
-  const comment = requireTransferComment();
-  if (!comment) return;
-  const destJob = val('trFDestJob').trim();
-  const qty = parseInt(val('trFQty')) || 0;
-  if (qty < 1) return toast('Enter a valid quantity to transfer', 'error');
-  if (!destJob) return toast('Enter a destination job number', 'error');
-
-  // Get source item by bound ID first, fallback to stock number
-  let srcItem = txSelectedIds.transfer ? DB.stock.find(s => s.id === txSelectedIds.transfer) : null;
-  if (!srcItem) srcItem = DB.stock.find(s => s.stockNumber === val('trFSource').trim() && s.quantity > 0);
-  if (!srcItem) return toast('Source stock item not found or has no stock', 'error');
-  if (srcItem.quantity < qty) return toast(`Insufficient stock — only ${srcItem.quantity} available`, 'error');
-
-  const srcQtyBefore = srcItem.quantity;
-  srcItem.quantity -= qty;
-
-  // Find or create destination:
-  // Match: same stockNumber + same jobNumber, OR same partNumber + same jobNumber
-  let destItem = DB.stock.find(s =>
-    s.id !== srcItem.id &&
-    s.stockNumber === srcItem.stockNumber &&
-    s.jobNumber === destJob
-  ) || DB.stock.find(s =>
-    s.id !== srcItem.id &&
-    s.partNumber === srcItem.partNumber && s.partNumber &&
-    s.jobNumber === destJob
-  );
-
-  const destQtyBefore = destItem ? destItem.quantity : 0;
-  let destIsNew = false;
-
-  if (destItem) {
-    destItem.quantity += qty;
-  } else {
-    destIsNew = true;
-    // Create allocated stock entry at destination job
-    destItem = {
-      id: uid(),
-      stockNumber: srcItem.stockNumber,
-      partNumber: srcItem.partNumber,
-      partDescription: srcItem.partDescription,
-      serialNumber: srcItem.serialNumber,
-      quantity: qty,
-      stockCategory: normaliseStockCategory(srcItem.stockCategory) || 'Production Inventory',
-      storageLocation: srcItem.storageLocation,
-      trayBin: srcItem.trayBin,
-      poNumber: srcItem.poNumber,
-      jobNumber: destJob,
-      jobCategory: val('trFJobCat') || srcItem.jobCategory,
-      createdAt: new Date().toISOString()
-    };
-    DB.stock.push(destItem);
-  }
-
-  const txRef = uid();
-  const txOut = {
-    id: uid(), linkedRef: txRef, type: 'Transfer OUT',
-    stockItemId: srcItem.id, stockNumber: srcItem.stockNumber,
-    partNumber: srcItem.partNumber, partDescription: srcItem.partDescription,
-    quantity: qty, qtyBefore: srcQtyBefore, qtyAfter: srcItem.quantity,
-    storageLocation: srcItem.storageLocation, jobNumber: srcItem.jobNumber || '—',
-    transferTo: destJob, comment,
-    userName: currentUser.firstName + ' ' + currentUser.lastName,
-    timestamp: new Date().toISOString()
-  };
-  const txIn = {
-    id: uid(), linkedRef: txRef, type: 'Transfer IN',
-    stockItemId: destItem.id, stockNumber: destItem.stockNumber,
-    partNumber: destItem.partNumber, partDescription: destItem.partDescription,
-    quantity: qty, qtyBefore: destQtyBefore, qtyAfter: destItem.quantity,
-    storageLocation: destItem.storageLocation, jobNumber: destJob,
-    transferFrom: srcItem.jobNumber || srcItem.stockNumber, comment,
-    userName: currentUser.firstName + ' ' + currentUser.lastName,
-    timestamp: new Date().toISOString()
-  };
-
-  if (isApiMode()) {
-    await persistStockItem(srcItem, false);
-    await persistStockItem(destItem, destIsNew);
-    await persistTransaction(txOut);
-    await persistTransaction(txIn);
-    DB.transactions.unshift(txIn, txOut);
-    DB.cacheLocal();
-  } else {
-    DB.transactions.unshift(txOut, txIn);
-    DB.save();
-  }
-
-  DB.logActivity(currentUser.firstName + ' ' + currentUser.lastName, 'Transfer', 'Inventory Transactions',
-    `Transferred ${qty} x ${srcItem.stockNumber} → job ${destJob} (src bal: ${srcQtyBefore}→${srcItem.quantity})`,
-    srcItem.stockNumber, qty);
-  toast(`Transferred ${qty} x ${srcItem.stockNumber} to job ${destJob}`, 'success');
-
-  txStatusBar('trStatusBar', srcItem, 'bookout');
-  setVal('trFQty', ''); setVal('trFComment', '');
-  renderTransferList();
-}
-
-async function submitReverseTransfer() {
-  if (!ManageITPerms.canEdit('StockTransfer')) return toast('You do not have permission to transfer inventory.', 'error');
-  const comment = requireTransferComment();
-  if (!comment) return;
-  const qty = parseInt(val('trFQty')) || 0;
-  if (qty < 1) return toast('Enter a valid quantity to transfer', 'error');
-
-  let srcItem = txSelectedIds.transfer ? DB.stock.find(s => s.id === txSelectedIds.transfer) : null;
-  if (!srcItem) srcItem = DB.stock.find(s => s.stockNumber === val('trFSource').trim() && s.quantity > 0);
-  if (!srcItem) return toast('Source inventory item not found', 'error');
-  if (!srcItem.jobNumber && transferMode === 'general') return toast('Reverse transfer requires job-allocated source inventory', 'error');
-  if (srcItem.quantity < qty) return toast(`Insufficient quantity — only ${srcItem.quantity} available`, 'error');
-  const destJob = val('trFDestJob').trim();
-  if (transferMode === 'jobtojob' && !destJob) return toast('Enter a destination job number', 'error');
-
-  const srcQtyBefore = srcItem.quantity;
-  srcItem.quantity -= qty;
-
-  let destItem;
-  if (transferMode === 'jobtojob') {
-    destItem = DB.stock.find(s => s.id !== srcItem.id && s.stockNumber === srcItem.stockNumber && s.jobNumber === destJob);
-    if (destItem) destItem.quantity += qty;
-    else {
-      destItem = { ...srcItem, id: uid(), quantity: qty, jobNumber: destJob, createdAt: new Date().toISOString() };
-      DB.stock.push(destItem);
-    }
-  } else {
-    destItem = DB.stock.find(s =>
-      s.id !== srcItem.id && s.stockNumber === srcItem.stockNumber &&
-      (!s.jobNumber || s.jobNumber === '') && isActiveStockCategory(s.stockCategory)
-    );
-    if (destItem) {
-      destItem.quantity += qty;
-    } else {
-      destItem = {
-        id: uid(), stockNumber: srcItem.stockNumber, partNumber: srcItem.partNumber,
-        partDescription: srcItem.partDescription, serialNumber: srcItem.serialNumber,
-        quantity: qty, stockCategory: normaliseStockCategory(srcItem.stockCategory) || 'Production Inventory',
-        storageLocation: srcItem.storageLocation, trayBin: srcItem.trayBin,
-        poNumber: srcItem.poNumber, jobNumber: '', jobCategory: '',
-        createdAt: new Date().toISOString()
-      };
-      DB.stock.push(destItem);
-    }
-  }
-
-  const tx = {
-    id: uid(), type: 'Transfer (Reverse)',
-    stockItemId: srcItem.id, stockNumber: srcItem.stockNumber,
-    partDescription: srcItem.partDescription, quantity: qty,
-    qtyBefore: srcQtyBefore, qtyAfter: srcItem.quantity,
-    storageLocation: destItem.storageLocation, jobNumber: destItem.jobNumber || '—',
-    transferFrom: srcItem.jobNumber || srcItem.stockNumber, comment,
-    userName: currentUser.firstName + ' ' + currentUser.lastName,
-    timestamp: new Date().toISOString()
-  };
-
-  if (isApiMode()) {
-    await persistStockItem(srcItem, false);
-    await persistStockItem(destItem, false);
-    await persistTransaction(tx);
-    DB.transactions.unshift(tx);
-    DB.cacheLocal();
-  } else {
-    DB.transactions.unshift(tx);
-    DB.save();
-  }
-  DB.logActivity(currentUser.firstName + ' ' + currentUser.lastName, 'Transfer (Reverse)', 'Inventory Transactions',
-    `Returned ${qty} x ${srcItem.stockNumber} from job to inventory`, srcItem.stockNumber, qty);
-  toast(`Reverse transfer complete — ${qty} x ${srcItem.stockNumber}`, 'success');
-  setVal('trFQty', ''); setVal('trFComment', '');
-  renderTransferList();
-}
-
-// ---- ADJUSTMENT ----
-function renderAdjustmentList() {
-  const q = val('adjSearch').toLowerCase();
-  const items = DB.stock.filter(s =>
-    !q || s.stockNumber.toLowerCase().includes(q) || s.partDescription.toLowerCase().includes(q)
-  );
-  const countEl = document.getElementById('adjCount');
-  if (countEl) countEl.textContent = items.length + ' records';
-  const list = document.getElementById('adjList');
-  if (!list) return;
-  list.innerHTML = items.length ? items.map(s => `
-    <div class="list-item ${txSelectedIds.adjustment === s.id ? 'selected' : ''}" onclick="adjSelectStock('${s.id}')">
-      <div class="list-item-info">
-        <div class="list-item-primary">${s.stockNumber}</div>
-        <div class="list-item-secondary">${s.partDescription} · Qty ${s.quantity}</div>
-      </div>
-    </div>
-  `).join('') : emptyState('edit', 'No inventory items found');
-}
-
-function adjSelectStock(id) {
-  const s = DB.stock.find(x => x.id === id);
-  if (!s) return;
-  txSelectedIds.adjustment = id;
-  setVal('adjFStockNum', s.stockNumber);
-  setVal('adjFPartDesc', s.partDescription);
-  setVal('adjFCurrentQty', String(s.quantity));
-  setVal('adjFNewQty', String(s.quantity));
-  updateAdjustmentPreview();
-  txStatusBar('adjStatusBar', s, 'bookin');
-  renderAdjustmentList();
-}
-
-function adjLookupStock() {
-  const num = val('adjFStockNum').trim();
-  if (!num) {
-    txSelectedIds.adjustment = null;
-    txStatusBar('adjStatusBar', null);
-    setVal('adjFPartDesc', ''); setVal('adjFCurrentQty', ''); setVal('adjFNewQty', ''); setVal('adjFVariance', '');
-    renderAdjustmentList();
-    return;
-  }
-  const s = DB.stock.find(x => x.stockNumber === num);
-  if (s) {
-    txSelectedIds.adjustment = s.id;
-    setVal('adjFPartDesc', s.partDescription);
-    setVal('adjFCurrentQty', String(s.quantity));
-    setVal('adjFNewQty', String(s.quantity));
-    updateAdjustmentPreview();
-    txStatusBar('adjStatusBar', s, 'bookin');
-  } else {
-    txSelectedIds.adjustment = null;
-    txStatusBar('adjStatusBar', null);
-    toast('Inventory item not found', 'error');
-  }
-  renderAdjustmentList();
-}
-
-function updateAdjustmentPreview() {
-  const current = parseInt(val('adjFCurrentQty')) || 0;
-  const next = val('adjFNewQty') === '' ? null : parseInt(val('adjFNewQty'));
-  if (next == null || Number.isNaN(next)) {
-    setVal('adjFVariance', '—');
-    return;
-  }
-  const diff = next - current;
-  setVal('adjFVariance', diff === 0 ? 'No change' : `${diff > 0 ? '+' : ''}${diff}`);
-}
-
-async function submitAdjustment() {
-  if (!ManageITPerms.canView('StockAdjustments')) return toast('You do not have permission for inventory adjustments.', 'error');
-  UI.clearFormErrors(['adjFStockNum', 'adjFNewQty']);
-  const stockNum = val('adjFStockNum').trim();
-  const newQty = parseInt(val('adjFNewQty'));
-  if (!stockNum) { UI.setFieldError('adjFStockNum', 'Select or enter an inventory number'); return toast('Enter an inventory number', 'error'); }
-  if (Number.isNaN(newQty) || newQty < 0) { UI.setFieldError('adjFNewQty', 'Enter a valid quantity'); return toast('Enter a valid new quantity', 'error'); }
-
-  let item = txSelectedIds.adjustment ? DB.stock.find(s => s.id === txSelectedIds.adjustment) : null;
-  if (!item) item = DB.stock.find(s => s.stockNumber === stockNum);
-  if (!item) return toast('Inventory item not found', 'error');
-
-  const qtyBefore = item.quantity;
-  const diff = newQty - qtyBefore;
-  if (diff === 0) return toast('New quantity matches current quantity — no adjustment needed', 'warning');
-
-  const comment = txCommentValue('adjFComment');
-  const description = comment || `Inventory adjustment ${item.stockNumber}: ${diff > 0 ? '+' : ''}${diff}`;
-
-  if (ManageITPerms.isRequestOnly('StockAdjustments')) {
-    submitPendingApproval({
-      type: 'Adjustment',
-      stockNumber: item.stockNumber,
-      description,
-      quantityChange: diff,
-      payload: { stockId: item.id, physicalQty: newQty, stockNumber: item.stockNumber, comment }
-    });
-    setVal('adjFComment', '');
-    return;
-  }
-  if (!ManageITPerms.canEdit('StockAdjustments') && !ManageITPerms.canFull('StockAdjustments')) {
-    return toast('You cannot apply adjustments directly.', 'error');
-  }
-
-  item.quantity = newQty;
-  const tx = {
-    id: uid(), type: 'Adjustment',
-    stockItemId: item.id, stockNumber: item.stockNumber,
-    partDescription: item.partDescription, quantity: Math.abs(diff),
-    qtyBefore, qtyAfter: newQty,
-    storageLocation: item.storageLocation, comment,
-    userName: currentUser.firstName + ' ' + currentUser.lastName,
-    timestamp: new Date().toISOString()
-  };
-
-  if (isApiMode()) {
-    await persistStockItem(item, false);
-    await persistTransaction(tx);
-    DB.transactions.unshift(tx);
-    DB.cacheLocal();
-  } else {
-    DB.transactions.unshift(tx);
-    DB.save();
-  }
-
-  DB.logActivity(currentUser.firstName + ' ' + currentUser.lastName, 'Adjustment', 'Inventory Transactions',
-    `Adjusted ${item.stockNumber} by ${diff > 0 ? '+' : ''}${diff} (${qtyBefore} → ${newQty})`, item.stockNumber, diff);
-  toast(`Adjusted ${item.stockNumber} (${diff > 0 ? '+' : ''}${diff})`, 'success');
-  setVal('adjFCurrentQty', String(newQty));
-  setVal('adjFNewQty', String(newQty));
-  setVal('adjFVariance', 'No change');
-  setVal('adjFComment', '');
-  txStatusBar('adjStatusBar', item, 'bookin');
-  renderAdjustmentList();
-}
-
-function renderTxHistory() {
-  const q = val('txHistSearch').toLowerCase();
-  const tf = val('txHistTypeFilter');
-  const items = DB.transactions.filter(t =>
-    (!q || t.stockNumber?.toLowerCase().includes(q) || t.userName?.toLowerCase().includes(q) || t.jobNumber?.toLowerCase().includes(q) || t.comment?.toLowerCase().includes(q)) &&
-    (!tf || t.type === tf || t.type.startsWith(tf) || (tf === 'Receipt' && t.type === 'Book In') || (tf === 'Transfer' && t.type.startsWith('Transfer')) || (tf === 'Adjustment' && t.type === 'Adjustment'))
-  );
-  const body = document.getElementById('txHistoryBody');
-  if (!items.length) {
-    body.innerHTML = '<tr class="table-empty"><td colspan="12">No transactions found</td></tr>';
-    return;
-  }
-  const displayType = t => t.type === 'Book In' ? 'Receipt' : invLabel(t.type);
-  const typeColor = t => ({
-    'Receipt': 'badge-active', 'Book In': 'badge-active', 'Book Out': 'badge-inactive',
-    'Relocation': 'badge-user', 'Transfer IN': 'badge-user', 'Transfer OUT': 'badge-inactive',
-    'Transfer (Reverse)': 'badge-user', Transfer: 'badge-user', Adjustment: 'badge-user'
-  }[t] || 'badge-user');
-  body.innerHTML = items.map(t => `
-    <tr>
-      <td style="white-space:nowrap">${fmtDateTime(t.timestamp)}</td>
-      <td><span class="list-item-badge ${typeColor(t.type)}">${displayType(t)}</span></td>
-      <td><strong>${t.stockNumber || '—'}</strong></td>
-      <td>${t.partDescription || '—'}</td>
-      <td><strong style="color:${txQtyColor(t)}">${txQtyDisplay(t)}</strong></td>
-      <td style="color:var(--text-muted)">${t.qtyBefore ?? '—'}</td>
-      <td><strong>${t.qtyAfter ?? '—'}</strong></td>
-      <td>${t.storageLocation || '—'}</td>
-      <td>${t.jobNumber || '—'}</td>
-      <td style="max-width:180px;white-space:normal">${UI.esc(t.comment || '—')}</td>
-      <td>${t.userName}</td>
-      <td>${t.stockItemId ? `<button class="btn btn-outline btn-sm" onclick="viewStockRegister('${t.stockItemId}')" title="Register">${icon('history', 14, '')}</button>` : ''}</td>
-    </tr>
-  `).join('');
-}
-
-// ============================================
-// PENDING APPROVALS (Request → Approve workflow)
-// ============================================
-function submitPendingApproval(entry) {
-  if (!DB.pendingApprovals) DB.pendingApprovals = [];
-  const item = {
-    id: uid(),
-    type: entry.type,
-    status: 'Pending',
-    stockNumber: entry.stockNumber || '',
-    description: entry.description || '',
-    quantityChange: entry.quantityChange || 0,
-    requestedBy: currentUser.firstName + ' ' + currentUser.lastName,
-    requestedAt: new Date().toISOString(),
-    payloadJson: JSON.stringify(entry.payload || {})
-  };
-  DB.pendingApprovals.unshift(item);
-  DB.logActivity(currentUser.firstName + ' ' + currentUser.lastName, 'Request Approval', entry.type,
-    item.description, item.stockNumber, item.quantityChange);
-  DB.save();
-  toast('Submitted for approval', 'success');
-  renderApprovalsTable();
-}
-
-function renderApprovalsTable() {
-  const body = document.getElementById('approvalsTableBody');
-  if (!body) return;
-  const pending = (DB.pendingApprovals || []).filter(p => p.status === 'Pending');
-  document.getElementById('approvalsPendingCount').textContent = pending.length;
-  if (!pending.length) {
-    body.innerHTML = '<tr class="table-empty"><td colspan="7">No pending approvals</td></tr>';
-    return;
-  }
-  const canAct = ManageITPerms.hasAnyApprovePermission();
-  body.innerHTML = pending.map(p => `
-    <tr>
-      <td>${fmtDateTime(p.requestedAt)}</td>
-      <td><span class="list-item-badge badge-user">${UI.esc(p.type)}</span></td>
-      <td><strong>${UI.esc(p.stockNumber)}</strong></td>
-      <td>${UI.esc(p.description)}</td>
-      <td>${p.quantityChange > 0 ? '+' : ''}${p.quantityChange}</td>
-      <td>${UI.esc(p.requestedBy)}</td>
-      <td>${canAct ? `
-        <button class="btn btn-sm btn-primary" onclick="approvePending('${p.id}')">Approve</button>
-        <button class="btn btn-sm btn-outline" style="margin-left:4px" onclick="rejectPending('${p.id}')">Reject</button>
-      ` : '—'}</td>
-    </tr>
-  `).join('');
-}
-
-function approvePending(id) {
-  const permMap = { Adjustment: 'StockAdjustments', StockTake: 'StockTake', AuditAdjustment: 'AuditAdjustments' };
-  const p = (DB.pendingApprovals || []).find(x => x.id === id);
-  if (!p || p.status !== 'Pending') return;
-  const code = permMap[p.type] || 'StockAdjustments';
-  if (!ManageITPerms.canApprove(code)) return toast('You cannot approve this item.', 'error');
-
-  let payload = {};
-  try { payload = JSON.parse(p.payloadJson || '{}'); } catch (e) {}
-
-  (async () => {
-    try {
-      if (p.type === 'Adjustment' && payload.stockId) {
-        const item = DB.stock.find(s => s.id === payload.stockId);
-        if (item) {
-          const qtyBefore = item.quantity;
-          item.quantity = payload.physicalQty ?? (item.quantity + p.quantityChange);
-          const tx = {
-            id: uid(), type: 'Adjustment', stockItemId: item.id, stockNumber: item.stockNumber,
-            partDescription: item.partDescription, quantity: Math.abs(p.quantityChange),
-            qtyBefore, qtyAfter: item.quantity,
-            storageLocation: item.storageLocation, comment: payload.comment || p.description || '',
-            userName: currentUser.firstName + ' ' + currentUser.lastName,
-            timestamp: new Date().toISOString()
-          };
-          if (isApiMode()) {
-            await persistStockItem(item, false);
-            await persistTransaction(tx);
-            DB.transactions.unshift(tx);
-            DB.cacheLocal();
-          } else {
-            DB.transactions.unshift(tx);
-            DB.save();
-          }
-        }
-      }
-
-      p.status = 'Approved';
-      p.approvedBy = currentUser.firstName + ' ' + currentUser.lastName;
-      p.resolvedAt = new Date().toISOString();
-      DB.logActivity(currentUser.firstName + ' ' + currentUser.lastName, 'Approve', 'Approvals', `Approved ${p.type} for ${p.stockNumber}`, p.stockNumber);
-      if (!isApiMode()) DB.save();
-      else DB.cacheLocal();
-      toast('Approved', 'success');
-      renderApprovalsTable();
-    } catch (err) {
-      toast(err.message || 'Failed to approve', 'error');
-    }
-  })();
-}
-
-function rejectPending(id) {
-  const p = (DB.pendingApprovals || []).find(x => x.id === id);
-  if (!p || p.status !== 'Pending') return;
-  p.status = 'Rejected';
-  p.resolvedAt = new Date().toISOString();
-  DB.logActivity(currentUser.firstName + ' ' + currentUser.lastName, 'Reject', 'Approvals', `Rejected ${p.type} for ${p.stockNumber}`, p.stockNumber);
-  DB.save();
-  toast('Rejected', 'success');
-  renderApprovalsTable();
-}
-
-function permLevelBadge(level) {
-  const map = {
-    Full: { cls: 'perm-full', label: 'Full' },
-    View: { cls: 'perm-view', label: 'View' },
-    CreateEdit: { cls: 'perm-edit', label: 'Edit' },
-    Approve: { cls: 'perm-approve', label: 'Approve' },
-    Request: { cls: 'perm-request', label: 'Request' },
-    None: { cls: 'perm-none', label: 'None' }
-  };
-  const m = map[level] || { cls: 'perm-none', label: level || 'None' };
-  return `<span class="perm-badge ${m.cls}">${m.label}</span>`;
-}
-
-function renderRoleMatrix() {
-  const body = document.getElementById('roleMatrixBody');
-  if (!body) return;
-  const roles = ['admin', 'stockCapturer', 'approver', 'storeManager', 'auditor', 'viewer'];
-  const labels = roles.map(r => ManageITPerms.ROLE_LABELS[r]);
-  const functions = Object.keys(ManageITPerms.MATRIX.admin);
-
-  body.innerHTML = functions.map(fn => {
-    const display = fn.replace(/([A-Z])/g, ' $1').trim();
-    const cells = roles.map(r => {
-      const l = ManageITPerms.MATRIX[r][fn] || 'None';
-      return `<td title="${l}">${permLevelBadge(l)}</td>`;
-    }).join('');
-    return `<tr><td><strong>${display}</strong></td>${cells}</tr>`;
-  }).join('');
-
-  const head = document.getElementById('roleMatrixHead');
-  if (head) head.innerHTML = `<tr><th>Function</th>${labels.map(l => `<th>${l}</th>`).join('')}</tr>`;
-}
-
-// ============================================
-// RECONCILIATION
-// ============================================
-function runReconciliation() {
-  reconcileData = DB.stock.map(s => ({
-    ...s,
-    physicalQty: s.quantity, // In a real app this would come from physical count input
-    diff: 0
-  }));
-  renderReconcileTable();
-}
-
-function renderReconcileTable() {
-  const q = val('reconcileSearch').toLowerCase();
-  const items = reconcileData.filter(s => !q || s.stockNumber.toLowerCase().includes(q) || s.partDescription.toLowerCase().includes(q));
-  const body = document.getElementById('reconcileTableBody');
-  if (!items.length) {
-    body.innerHTML = '<tr class="table-empty"><td colspan="8">No data — click Run Reconciliation</td></tr>';
-    return;
-  }
-  body.innerHTML = items.map((s, i) => {
-    const diff = s.physicalQty - s.quantity;
-    const diffClass = diff > 0 ? 'positive' : diff < 0 ? 'negative' : 'zero';
-    return `
-      <tr>
-        <td><strong>${s.stockNumber}</strong></td>
-        <td>${s.partDescription}</td>
-        <td><span class="stock-badge ${stockCategoryClass(s.stockCategory)}">${UI.esc(normaliseStockCategory(s.stockCategory) || s.stockCategory || '—')}</span></td>
-        <td>${s.quantity}</td>
-        <td><input type="number" class="form-input" style="width:80px;padding:4px 8px" value="${s.physicalQty}" min="0" onchange="updatePhysicalQty(${i},this.value)" /></td>
-        <td class="reconcile-diff ${diffClass}">${diff > 0 ? '+' : ''}${diff}</td>
-        <td>${diff === 0 ? statusBadge('match', 'Match') : diff > 0 ? statusBadge('surplus', 'Surplus') : statusBadge('shortage', 'Shortage')}</td>
-        <td>${diff !== 0 ? `<button class="btn btn-sm btn-primary" onclick="applyReconcile(${i})">Apply</button>` : '—'}</td>
-      </tr>
-    `;
-  }).join('');
-}
-
-function updatePhysicalQty(idx, newVal) {
-  if (reconcileData[idx]) reconcileData[idx].physicalQty = parseInt(newVal) || 0;
-  renderReconcileTable();
-}
-
-function applyReconcile(idx) {
-  if (!ManageITPerms.canView('StockAdjustments')) return toast('You do not have permission for stock adjustments.', 'error');
-  const r = reconcileData[idx];
-  if (!r) return;
-  const item = DB.stock.find(s => s.id === r.id);
-  if (!item) return;
-  const diff = r.physicalQty - item.quantity;
-  if (ManageITPerms.isRequestOnly('StockAdjustments')) {
-    submitPendingApproval({
-      type: 'Adjustment',
-      stockNumber: r.stockNumber,
-      description: `Stock adjustment ${r.stockNumber}: ${diff > 0 ? '+' : ''}${diff}`,
-      quantityChange: diff,
-      payload: { stockId: r.id, physicalQty: r.physicalQty, stockNumber: r.stockNumber }
-    });
-    return;
-  }
-  if (!ManageITPerms.canEdit('StockAdjustments') && !ManageITPerms.canFull('StockAdjustments')) {
-    return toast('You cannot apply adjustments directly.', 'error');
-  }
-  const systemQty = item.quantity;
-  item.quantity = r.physicalQty;
-  r.quantity = r.physicalQty;
-
-  const tx = {
-    id: uid(), type: 'Adjustment', stockItemId: item.id, stockNumber: item.stockNumber,
-    partDescription: item.partDescription, quantity: Math.abs(diff),
-    qtyBefore: systemQty, qtyAfter: item.quantity,
-    storageLocation: item.storageLocation,
-    userName: currentUser.firstName + ' ' + currentUser.lastName,
-    timestamp: new Date().toISOString()
-  };
-  const recon = {
-    stockNumber: r.stockNumber,
-    partDescription: r.partDescription,
-    systemQty,
-    physicalQty: r.physicalQty,
-    variance: diff,
-    status: 'Reconciled',
-    reconciledAt: new Date().toISOString()
-  };
-
-  (async () => {
-    try {
-      if (isApiMode()) {
-        await persistStockItem(item, false);
-        await persistTransaction(tx);
-        const savedRecon = await ManageITApi.createReconciliation(recon);
-        DB.transactions.unshift(tx);
-        if (!DB.reconciliations) DB.reconciliations = [];
-        DB.reconciliations.unshift(savedRecon);
-        DB.cacheLocal();
-      } else {
-        DB.transactions.unshift(tx);
-        if (!DB.reconciliations) DB.reconciliations = [];
-        DB.reconciliations.unshift({ id: uid(), ...recon });
-        DB.save();
-      }
-      DB.logActivity(currentUser.firstName + ' ' + currentUser.lastName, 'Reconcile', 'Stock Reconciliation', `Adjusted ${r.stockNumber} by ${diff > 0 ? '+' : ''}${diff}`, r.stockNumber, diff);
-      toast(`Reconciled ${r.stockNumber} (adjusted ${diff > 0 ? '+' : ''}${diff})`, 'success');
-      renderReconcileTable();
-    } catch (err) {
-      item.quantity = systemQty;
-      r.quantity = systemQty;
-      toast(err.message || 'Failed to reconcile', 'error');
-    }
-  })();
-}
-
-// ============================================
-// STOCK REGISTER (per-item transaction history)
-// ============================================
-let registerStockId = null;
-
-function viewStockRegister(stockId) {
-  const item = DB.stock.find(s => s.id === stockId);
-  if (!item) return toast('Stock item not found', 'error');
-  registerStockId = stockId;
-
-  document.getElementById('regModalTitle').textContent = `Stock Register — ${item.stockNumber}`;
-  document.getElementById('regModalSub').textContent =
-    `${item.partDescription}  ·  ${item.stockCategory}  ·  ${item.storageLocation || 'No location'}`;
-
-  // Summary strip
-  const txForItem = DB.transactions.filter(t => t.stockItemId === stockId);
-  const totalIn  = txForItem.filter(t => t.type === 'Book In' || t.type === 'Transfer IN').reduce((s,t) => s + t.quantity, 0);
-  const totalOut = txForItem.filter(t => t.type === 'Book Out' || t.type === 'Transfer OUT').reduce((s,t) => s + t.quantity, 0);
-  const low = DB.settings.lowStockThreshold || 5;
-
-  document.getElementById('regSummaryStrip').innerHTML = [
-    { label: 'Current Balance', value: item.quantity, color: item.quantity < low ? 'var(--danger)' : '#27ae60' },
-    { label: 'Total Booked In', value: totalIn, color: '#27ae60' },
-    { label: 'Total Booked Out', value: totalOut, color: 'var(--danger)' },
-    { label: 'Transactions', value: txForItem.length, color: 'var(--navy)' },
-  ].map(s => `
-    <div style="flex:1;text-align:center;padding:14px 10px;border-right:1px solid var(--border)">
-      <div style="font-size:22px;font-weight:800;color:${s.color}">${s.value}</div>
-      <div style="font-size:11px;color:var(--text-muted);margin-top:2px">${s.label}</div>
-    </div>
-  `).join('');
-
-  renderRegisterTable(stockId, txForItem);
-  document.getElementById('stockRegisterModal').classList.add('open');
-}
-
-function renderRegisterTable(stockId, txList) {
-  const body = document.getElementById('regTableBody');
-  // Sort oldest first for ledger view (running balance makes sense chronologically)
-  const sorted = [...(txList || DB.transactions.filter(t => t.stockItemId === stockId))]
-    .sort((a,b) => new Date(a.timestamp) - new Date(b.timestamp));
-
-  if (!sorted.length) {
-    body.innerHTML = '<tr class="table-empty"><td colspan="8">No transactions for this stock item yet</td></tr>';
-    return;
-  }
-
-  const typeColor = t => ({
-    'Book In': 'badge-active', 'Book Out': 'badge-inactive',
-    'Transfer IN': 'badge-user', 'Transfer OUT': 'badge-inactive'
-  }[t] || 'badge-user');
-
-  body.innerHTML = sorted.map(t => `
-    <tr>
-      <td style="white-space:nowrap">${fmtDateTime(t.timestamp)}</td>
-      <td><span class="list-item-badge ${typeColor(t.type)}">${t.type}</span></td>
-      <td><strong style="color:${t.type === 'Book Out' || t.type === 'Transfer OUT' ? 'var(--danger)' : '#27ae60'}">
-        ${t.type === 'Book Out' || t.type === 'Transfer OUT' ? '−' : '+'}${t.quantity}
-      </strong></td>
-      <td><strong>${t.qtyAfter ?? '—'}</strong></td>
-      <td>${t.storageLocation || '—'}</td>
-      <td>${t.jobNumber || (t.transferTo ? '→ ' + t.transferTo : t.transferFrom ? '← ' + t.transferFrom : '—')}</td>
-      <td>${t.poNumber || '—'}</td>
-      <td>${t.userName}</td>
-    </tr>
-  `).join('');
-}
-
-function closeRegisterModal() {
-  document.getElementById('stockRegisterModal').classList.remove('open');
-}
-
-function exportRegisterCSV() {
-  if (!registerStockId) return;
-  const item = DB.stock.find(s => s.id === registerStockId);
-  const rows = DB.transactions
-    .filter(t => t.stockItemId === registerStockId)
-    .sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp))
-    .map(t => ({
-      timestamp: t.timestamp,
-      type: t.type === 'Book In' ? 'Receipt' : t.type,
-      quantity: t.quantity,
-      qtyAfter: t.qtyAfter ?? '',
-      storageLocation: t.storageLocation || '',
-      jobNumber: t.jobNumber || '',
-      poNumber: t.poNumber || '',
-      comment: t.comment || '',
-      userName: t.userName
-    }));
-
-  if (typeof ExcelJS !== 'undefined' && typeof ManageITExcel !== 'undefined') {
-    const workbook = new ExcelJS.Workbook();
-    ManageITExcel.buildSheet(workbook, {
-      sheet: 'Item Register',
-      title: `Inventory Register — ${item?.stockNumber || 'Item'}`,
-      columns: [
-        { header: 'Date / Time', key: 'timestamp', width: 20, format: 'datetime' },
-        { header: 'Type', key: 'type', width: 16 },
-        { header: 'Quantity', key: 'quantity', width: 12 },
-        { header: 'Balance After', key: 'qtyAfter', width: 14 },
-        { header: 'Location', key: 'storageLocation', width: 24 },
-        { header: 'Job', key: 'jobNumber', width: 14 },
-        { header: 'PO Ref', key: 'poNumber', width: 14 },
-        { header: 'Comment', key: 'comment', width: 24 },
-        { header: 'User', key: 'userName', width: 18 }
-      ]
-    }, rows);
-    ManageITExcel.downloadWorkbook(workbook, `ManageIT_Register_${item?.stockNumber || 'item'}`).then(() => toast('Register exported', 'success'));
-    return;
-  }
-
-  const csvRows = [['Date/Time','Type','Qty','Balance After','Location','Job/Transfer','PO Ref','Comment','User']];
-  rows.forEach(t => csvRows.push([
-    fmtDateTime(t.timestamp), t.type, t.quantity, t.qtyAfter,
-    t.storageLocation, t.jobNumber, t.poNumber, t.comment, t.userName
-  ]));
-  const csv = csvRows.map(r => r.map(c => `"${(c||'').toString().replace(/"/g,'""')}"`).join(',')).join('\n');
-  const blob = new Blob([csv], { type: 'text/csv' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = `register_${item?.stockNumber || 'unknown'}.csv`;
-  a.click();
-  toast('Register exported', 'success');
-}
-
-// ============================================
-// AUDIT
-// ============================================
-function startAudit() {
-  if (!ManageITPerms.canEdit('StockTake') && !ManageITPerms.canFull('StockTake')) {
-    return toast('You do not have permission to run a stock take.', 'error');
-  }
-  const items = DB.stock.slice(0, 10);
-  (async () => {
-    try {
-      for (const s of items) {
-        const audited = Math.max(0, s.quantity + Math.floor(Math.random() * 3) - 1);
-        const audit = {
-          auditDate: new Date().toISOString(),
-          stockNumber: s.stockNumber,
-          partDescription: s.partDescription,
-          systemQty: s.quantity,
-          auditedQty: audited,
-          result: audited === s.quantity ? 'Match' : audited > s.quantity ? 'Surplus' : 'Shortage',
-          auditedBy: currentUser.firstName + ' ' + currentUser.lastName
-        };
-        if (isApiMode()) {
-          const saved = await ManageITApi.createAudit(audit);
-          DB.audits.unshift(saved);
-        } else {
-          DB.audits.unshift({ id: uid(), ...audit });
-        }
-      }
-      if (isApiMode()) DB.cacheLocal();
-      else DB.save();
-      DB.logActivity(currentUser.firstName + ' ' + currentUser.lastName, 'Audit', 'Inventory Audit', `Ran inventory audit on ${items.length} items`);
-      renderAuditTable();
-      toast(`Audit complete — ${items.length} items audited`, 'success');
-    } catch (err) {
-      toast(err.message || 'Failed to save audit to SQL', 'error');
-    }
-  })();
-}
-
-function renderAuditTable() {
-  const items = DB.audits.slice(0, 50);
-  const matched = items.filter(a => a.result === 'Match').length;
-  const unmatched = items.filter(a => a.result !== 'Match').length;
-  document.getElementById('auditMatched').textContent = matched;
-  document.getElementById('auditUnmatched').textContent = unmatched;
-  document.getElementById('auditPct').textContent = items.length ? Math.round(matched/items.length*100) + '%' : '—';
-
-  const body = document.getElementById('auditTableBody');
-  if (!items.length) {
-    body.innerHTML = '<tr class="table-empty"><td colspan="7">No audit records — run an audit first</td></tr>';
-    return;
-  }
-  body.innerHTML = items.map(a => `
-    <tr>
-      <td>${fmtDateTime(a.auditDate)}</td>
-      <td>${a.stockNumber}</td>
-      <td>${a.partDescription}</td>
-      <td>${a.systemQty}</td>
-      <td>${a.auditedQty}</td>
-      <td>${a.result === 'Match' ? statusBadge('match', 'Match') : a.result === 'Surplus' ? statusBadge('surplus', 'Surplus') : statusBadge('shortage', 'Shortage')}</td>
-      <td>${a.auditedBy}</td>
-    </tr>
-  `).join('');
-}
-
-// ============================================
-// STORAGE LOCATIONS
-// ============================================
-function renderStorageList() {
-  const q = val('storageSearch').toLowerCase();
-  const items = DB.storageLocations.filter(s => !q || s.name.toLowerCase().includes(q));
-  document.getElementById('storageCount').textContent = items.length + ' records';
-  const list = document.getElementById('storageList');
-  if (!items.length) {
-    list.innerHTML = emptyState('store', 'No locations found');
-    return;
-  }
-  list.innerHTML = items.map(s => `
-    <div class="list-item ${selectedStorageId === s.id ? 'selected' : ''}" onclick="selectStorage('${s.id}')">
-      <div class="list-item-avatar list-item-avatar-icon">${icon('store', 18, '')}</div>
-      <div class="list-item-info">
-        <div class="list-item-primary">${s.name}</div>
-        <div class="list-item-secondary">${s.building || s.type || '—'}</div>
-      </div>
-    </div>
-  `).join('');
-}
-
-function selectStorage(id) {
-  selectedStorageId = id;
-  const s = DB.storageLocations.find(x => x.id === id);
-  if (!s) return;
-  show(document.getElementById('storageFormContent'));
-  hide(document.getElementById('storageFormEmpty'));
-  document.getElementById('storageFormTitle').textContent = 'Edit Location';
-  document.getElementById('storageFormBadge').textContent = 'EDIT';
-  document.getElementById('storageFormBadge').className = 'form-mode-badge edit';
-  setVal('fStorageName', s.name);
-  setVal('fStorageDesc', s.description);
-  setVal('fStorageBuilding', s.building);
-  setVal('fStorageType', s.type);
-  show(document.getElementById('storageDeleteBtn'));
-  renderStorageList();
-}
-
-function storageForm() {
-  selectedStorageId = null;
-  show(document.getElementById('storageFormContent'));
-  hide(document.getElementById('storageFormEmpty'));
-  document.getElementById('storageFormTitle').textContent = 'Add Location';
-  document.getElementById('storageFormBadge').textContent = 'NEW';
-  document.getElementById('storageFormBadge').className = 'form-mode-badge add';
-  ['fStorageName','fStorageDesc','fStorageBuilding'].forEach(id => setVal(id,''));
-  setVal('fStorageType','');
-  hide(document.getElementById('storageDeleteBtn'));
-  renderStorageList();
-}
-
-function storageFormClear() {
-  selectedStorageId = null;
-  hide(document.getElementById('storageFormContent'));
-  show(document.getElementById('storageFormEmpty'));
-  renderStorageList();
-}
-
-function saveStorage() {
-  const name = val('fStorageName');
-  if (!name) return toast('Enter a location name', 'error');
-  const data = { name, description: val('fStorageDesc'), building: val('fStorageBuilding'), type: val('fStorageType') || 'Other' };
-
-  UI.withButtonLoading(document.getElementById('storageSaveBtn'), 'Saving…', async () => {
-    if (isApiMode()) {
-      if (selectedStorageId && isServerId(selectedStorageId)) {
-        const updated = await ManageITApi.updateStorageLocation(selectedStorageId, data);
-        const idx = DB.storageLocations.findIndex(s => s.id === selectedStorageId);
-        if (idx >= 0) DB.storageLocations[idx] = updated;
-        toast('Location updated', 'success');
-      } else {
-        const created = await ManageITApi.createStorageLocation(data);
-        DB.storageLocations.push(created);
-        toast('Location added', 'success');
-      }
-      DB.cacheLocal();
-    } else if (selectedStorageId) {
-      const idx = DB.storageLocations.findIndex(s => s.id === selectedStorageId);
-      DB.storageLocations[idx] = { ...DB.storageLocations[idx], ...data };
-      DB.save();
-      toast('Location updated', 'success');
-    } else {
-      DB.storageLocations.push({ id: uid(), ...data });
-      DB.save();
-      toast('Location added', 'success');
-    }
-    refreshStorageSelects();
-    renderStorageList();
-  }).catch(err => toast(err.message || 'Failed to save location', 'error'));
-}
-
-function deleteStorageConfirm() {
-  const s = DB.storageLocations.find(x => x.id === selectedStorageId);
-  if (!s) return;
-  confirm('Delete Location', `Delete "${s.name}"?`, 'Delete', 'btn-danger', async () => {
-    if (isApiMode() && isServerId(selectedStorageId)) {
-      try {
-        await ManageITApi.deleteStorageLocation(selectedStorageId);
-        DB.storageLocations = DB.storageLocations.filter(x => x.id !== selectedStorageId);
-        DB.cacheLocal();
-        selectedStorageId = null;
-        storageFormClear();
-        refreshStorageSelects();
-        toast('Location deleted', 'success');
-        return;
-      } catch (err) {
-        toast(err.message || 'Failed to delete location', 'error');
-        return;
-      }
-    }
-    DB.storageLocations = DB.storageLocations.filter(x => x.id !== selectedStorageId);
-    DB.save(); selectedStorageId = null; storageFormClear();
-    refreshStorageSelects(); toast('Location deleted', 'success');
-  });
-}
-
-// ============================================
-// USER MANAGEMENT
-// ============================================
-function renderUserMgmtTable() {
-  renderAdminUsersTable('userMgmtSearch', 'userMgmtRoleFilter', 'userMgmtTableBody');
-}
-
-function renderAdminUsersTable(searchId = 'adminUserSearch', roleId = null, bodyId = 'adminUsersTableBody') {
-  const q = val(searchId).toLowerCase();
-  const rf = roleId ? val(roleId) : '';
-  let items = DB.users.filter(u =>
-    (!q || u.firstName.toLowerCase().includes(q) || u.lastName.toLowerCase().includes(q) || u.salNumber.includes(q)) &&
-    (!rf || u.role === rf)
-  );
-  const body = document.getElementById(bodyId);
-  if (!body) return;
-  if (!items.length) {
-    body.innerHTML = '<tr class="table-empty"><td colspan="7">No users found</td></tr>';
-    return;
-  }
-  body.innerHTML = items.map(u => `
-    <tr>
-      <td><strong>${u.salNumber}</strong></td>
-      <td>${u.firstName} ${u.lastName}</td>
-      <td><span class="list-item-badge ${u.role === 'admin' ? 'badge-admin' : 'badge-user'}">${roleLabel(u.role)}</span></td>
-      <td><span class="list-item-badge ${u.status === 'Active' ? 'badge-active' : 'badge-inactive'}">${u.status}</span></td>
-      <td><span class="list-item-badge ${u.canAccessLms ? 'badge-active' : 'badge-inactive'}">${u.canAccessLms ? 'Yes' : 'No'}</span></td>
-      <td>${fmtDate(u.createdAt)}</td>
-      <td>
-        <button class="btn btn-sm btn-outline" onclick="editUser('${u.id}')">Edit</button>
-        ${u.id !== currentUser?.id ? `<button class="btn btn-sm btn-danger" style="margin-left:4px" onclick="deleteUserDirect('${u.id}')">Del</button>` : ''}
-      </td>
-    </tr>
-  `).join('');
-}
-
-function editUser(id) {
-  navTo('adduser');
-  setTimeout(() => { selectUser(id); }, 50);
-}
-
-function deleteUserDirect(id) {
-  const u = DB.users.find(x => x.id === id);
-  if (!u) return;
-  if (u.id === currentUser?.id) return toast('You cannot delete yourself', 'error');
-  confirm('Delete User', `Delete user "${u.firstName} ${u.lastName} (SAL: ${u.salNumber})"?`, 'Delete', 'btn-danger', async () => {
-    if (DB.useApi && DB._apiReady && ManageITApi.getToken()) {
-      try {
-        await ManageITApi.deleteUser(id);
-        DB.users = DB.users.filter(x => x.id !== id);
-        DB.cacheLocal();
-        renderUserMgmtTable();
-        renderAdminUsersTable();
-        toast('User deleted', 'success');
-        return;
-      } catch (err) {
-        toast(err.message || 'Failed to delete user', 'error');
-        return;
-      }
-    }
-    DB.users = DB.users.filter(x => x.id !== id);
-    DB.save();
-    renderUserMgmtTable();
-    renderAdminUsersTable();
-    toast('User deleted', 'success');
-  });
-}
-
-function renderUserList() {
-  const q = val('addUserSearch').toLowerCase();
-  const items = DB.users.filter(u => !q || u.firstName.toLowerCase().includes(q) || u.lastName.toLowerCase().includes(q) || u.salNumber.includes(q));
-  document.getElementById('addUserCount').textContent = items.length + ' records';
-  document.getElementById('userList').innerHTML = items.length ? items.map(u => `
-    <div class="list-item ${selectedUserId === u.id ? 'selected' : ''}" onclick="selectUser('${u.id}')">
-      <div class="list-item-avatar">${initials(u.firstName, u.lastName)}</div>
-      <div class="list-item-info">
-        <div class="list-item-primary">${u.firstName} ${u.lastName}</div>
-        <div class="list-item-secondary">SAL: ${u.salNumber}${u.canAccessLms ? ' · LMS' : ''}</div>
-      </div>
-      <span class="list-item-badge ${u.role === 'admin' ? 'badge-admin' : 'badge-user'}">${roleLabel(u.role)}</span>
-    </div>
-  `).join('') : emptyState('user', 'No users found');
-}
-
-function selectUser(id) {
-  selectedUserId = id;
-  const u = DB.users.find(x => x.id === id);
-  if (!u) return;
-  show(document.getElementById('userFormContent'));
-  hide(document.getElementById('userFormEmpty'));
-  document.getElementById('userFormTitle').textContent = 'Edit User';
-  setVal('fUserFirstName', u.firstName);
-  setVal('fUserLastName', u.lastName);
-  setVal('fUserSal', u.salNumber);
-  setVal('fUserPassword', u.password);
-  setVal('fUserRole', u.role);
-  setVal('fUserStatus', u.status);
-  const lmsChk = document.getElementById('fUserCanAccessLms');
-  if (lmsChk) lmsChk.checked = !!u.canAccessLms;
-  show(document.getElementById('userDeleteBtn'));
-  renderUserList();
-}
-
-function userForm() {
-  selectedUserId = null;
-  show(document.getElementById('userFormContent'));
-  hide(document.getElementById('userFormEmpty'));
-  document.getElementById('userFormTitle').textContent = 'Add User';
-  ['fUserFirstName','fUserLastName','fUserSal','fUserPassword'].forEach(id => setVal(id,''));
-  setVal('fUserRole','viewer'); setVal('fUserStatus','Active');
-  const lmsChk = document.getElementById('fUserCanAccessLms');
-  if (lmsChk) lmsChk.checked = false;
-  hide(document.getElementById('userDeleteBtn'));
-  renderUserList();
-}
-
-function userFormClear() {
-  selectedUserId = null;
-  hide(document.getElementById('userFormContent'));
-  show(document.getElementById('userFormEmpty'));
-  renderUserList();
-}
-
-function saveUser() {
-  if (!ManageITPerms.canEdit('UserManagement')) return toast('You do not have permission to manage users.', 'error');
-  UI.clearFormErrors(['fUserFirstName', 'fUserLastName', 'fUserSal', 'fUserPassword']);
-  const valid = UI.validateRequired([
-    { id: 'fUserFirstName', message: 'Enter first name' },
-    { id: 'fUserLastName', message: 'Enter last name' },
-    { id: 'fUserSal', message: 'Enter SAL number' },
-    { id: 'fUserPassword', message: 'Enter a password' }
-  ]);
-  if (!valid) return toast('Please fix the highlighted fields', 'error');
-
-  const firstName = val('fUserFirstName');
-  const lastName = val('fUserLastName');
-  const sal = normalizeSalNumber(val('fUserSal'));
-  const pwd = val('fUserPassword');
-  const role = val('fUserRole');
-  if (!isValidSalNumber(sal)) { UI.setFieldError('fUserSal', 'Enter a valid SAL number'); return toast('Enter a valid SAL number (letters, numbers, . _ - allowed, max 20 characters).', 'error'); }
-
-  const canAccessLms = !!document.getElementById('fUserCanAccessLms')?.checked;
-  const userPayload = {
-    firstName, lastName, salNumber: sal, password: pwd,
-    role, status: val('fUserStatus') || 'Active', canAccessLms
-  };
-
-  const btn = document.getElementById('userSaveBtn');
-  UI.withButtonLoading(btn, 'Saving…', async () => {
-    if (DB.useApi && DB._apiReady && ManageITApi.getToken()) {
-      if (selectedUserId) {
-        if (DB.users.find(u => u.salNumber === sal && u.id !== selectedUserId)) { toast('SAL number already used', 'error'); throw new Error('duplicate'); }
-        const updated = await ManageITApi.updateUser(selectedUserId, userPayload);
-        const idx = DB.users.findIndex(u => u.id === selectedUserId);
-        if (idx >= 0) DB.users[idx] = updated;
-        DB.logActivity(currentUser.firstName + ' ' + currentUser.lastName, 'Edit User', 'User Management', `Updated user ${firstName} ${lastName}`);
-        toast('User updated', 'success');
-      } else {
-        if (DB.users.find(u => u.salNumber === sal)) { toast('SAL number already exists', 'error'); throw new Error('duplicate'); }
-        const created = await ManageITApi.createUser(userPayload);
-        DB.users.push(created);
-        DB.logActivity(currentUser.firstName + ' ' + currentUser.lastName, 'Add User', 'User Management', `Created user ${firstName} ${lastName}`);
-        toast('User added', 'success');
-      }
-      DB.cacheLocal();
-      FormDirty.clear('userForm');
-      renderUserList();
-      renderAdminUsersTable();
-      return;
-    }
-
-    if (selectedUserId) {
-      if (DB.users.find(u => u.salNumber === sal && u.id !== selectedUserId)) { toast('SAL number already used', 'error'); throw new Error('duplicate'); }
-      const idx = DB.users.findIndex(u => u.id === selectedUserId);
-      DB.users[idx] = { ...DB.users[idx], firstName, lastName, salNumber: sal, password: pwd, role, status: val('fUserStatus'), canAccessLms };
-      DB.logActivity(currentUser.firstName + ' ' + currentUser.lastName, 'Edit User', 'User Management', `Updated user ${firstName} ${lastName}`);
-      toast('User updated', 'success');
-    } else {
-      if (DB.users.find(u => u.salNumber === sal)) { toast('SAL number already exists', 'error'); throw new Error('duplicate'); }
-      DB.users.push({ id: uid(), firstName, lastName, salNumber: sal, password: pwd, role, status: val('fUserStatus') || 'Active', canAccessLms, createdAt: new Date().toISOString() });
-      DB.logActivity(currentUser.firstName + ' ' + currentUser.lastName, 'Add User', 'User Management', `Created user ${firstName} ${lastName}`);
-      toast('User added', 'success');
-    }
-    FormDirty.clear('userForm');
-    DB.save();
-    renderUserList();
-    renderAdminUsersTable();
-  }).catch(err => { if (err.message !== 'duplicate') toast(err.message || 'Failed to save user', 'error'); });
-}
-
-function deleteUserConfirm() {
-  const u = DB.users.find(x => x.id === selectedUserId);
-  if (!u) return;
-  if (u.id === currentUser?.id) return toast('You cannot delete yourself', 'error');
-  confirm('Delete User', `Delete user "${u.firstName} ${u.lastName}"?`, 'Delete', 'btn-danger', async () => {
-    if (DB.useApi && DB._apiReady && ManageITApi.getToken()) {
-      try {
-        await ManageITApi.deleteUser(selectedUserId);
-        DB.users = DB.users.filter(x => x.id !== selectedUserId);
-        DB.cacheLocal();
-        selectedUserId = null;
-        userFormClear();
-        renderAdminUsersTable();
-        toast('User deleted', 'success');
-        return;
-      } catch (err) {
-        toast(err.message || 'Failed to delete user', 'error');
-        return;
-      }
-    }
-    DB.users = DB.users.filter(x => x.id !== selectedUserId);
-    DB.save();
-    selectedUserId = null;
-    userFormClear();
-    toast('User deleted', 'success');
-  });
-}
-
-// ============================================
-// KPI REPORTS
-// ============================================
-function stockQty(s) {
-  const n = Number(s?.quantity);
-  return Number.isFinite(n) ? n : 0;
-}
-
-function stockOnHandItems() {
-  return DB.stock.filter(s => stockQty(s) > 0);
-}
-
-const KPI_TX_GROUPS = {
-  Receipt: t => t.type === 'Receipt' || t.type === 'Book In',
-  'Book Out': t => t.type === 'Book Out',
-  Transfer: t => t.type === 'Transfer' || t.type === 'Transfer OUT' || t.type === 'Transfer (Reverse)',
-  Relocation: t => t.type === 'Relocation',
-  Adjustment: t => t.type === 'Adjustment'
-};
-
-function refreshKPIs() {
-  document.getElementById('kpiTotalItems').textContent = DB.stock.length;
-  document.getElementById('kpiBookIns').textContent = DB.transactions.filter(KPI_TX_GROUPS.Receipt).length;
-  document.getElementById('kpiBookOuts').textContent = DB.transactions.filter(KPI_TX_GROUPS['Book Out']).length;
-  document.getElementById('kpiTransfers').textContent = DB.transactions.filter(KPI_TX_GROUPS.Transfer).length;
-
-  const onHand = stockOnHandItems();
-
-  // Category donut: items with qty > 0 only; slices sized by item count
-  const catItems = {};
-  const catUnits = {};
-  STOCK_CATEGORIES.forEach(c => { catItems[c] = 0; catUnits[c] = 0; });
-  onHand.forEach(s => {
-    const c = normaliseStockCategory(s.stockCategory);
-    if (!(c in catItems)) return;
-    catItems[c] += 1;
-    catUnits[c] += stockQty(s);
-  });
-  const catColors = ['#3860b2','#27ae60','#e67e22'];
-  const fmtN = n => Number(n).toLocaleString('en-ZA');
-  const plural = (n, word) => `${fmtN(n)} ${word}${n === 1 ? '' : 's'}`;
-  const totalItems = Object.values(catItems).reduce((a,b) => a+b, 0);
-  const totalUnits = Object.values(catUnits).reduce((a,b) => a+b, 0);
-  const excluded = DB.stock.length - onHand.length;
-  const catShown = STOCK_CATEGORIES.map((c,i) => ({ c, color: catColors[i] })).filter(x => catItems[x.c] > 0);
-  document.getElementById('kpiCategoryChart').innerHTML = totalItems ? `
-    <div style="position:relative;width:120px;height:120px;flex-shrink:0">
-      ${renderDonutSVG(catShown.map(x => catItems[x.c]), catShown.map(x => x.color))}
-    </div>
-    <div class="donut-legend">
-      ${catShown.map(({ c, color }) => `
-        <div class="donut-legend-item">
-          <div class="donut-dot" style="background:${color}"></div>
-          <span>${UI.esc(c)}: <strong>${plural(catItems[c], 'item')}</strong> · ${plural(catUnits[c], 'unit')}</span>
-        </div>
-      `).join('')}
-      <div class="kpi-chart-caption">Items with stock (qty &gt; 0) · slices by item count · total ${plural(totalUnits, 'unit')} on hand${excluded ? ` · ${plural(excluded, 'item')} with 0 qty excluded` : ''}</div>
-    </div>
-  ` : '<div class="list-empty">No inventory with quantity on hand</div>';
-
-  // Location bar chart: same rule (items with qty > 0)
-  const locCounts = {};
-  const locUnits = {};
-  onHand.forEach(s => {
-    if (!s.storageLocation) return;
-    locCounts[s.storageLocation] = (locCounts[s.storageLocation] || 0) + 1;
-    locUnits[s.storageLocation] = (locUnits[s.storageLocation] || 0) + stockQty(s);
-  });
-  const topLocs = Object.entries(locCounts).sort((a,b) => b[1]-a[1]).slice(0,7);
-  const maxLoc = topLocs[0]?.[1] || 1;
-  document.getElementById('kpiLocationChart').innerHTML = topLocs.length ? topLocs.map(([name,cnt]) => `
-    <div class="bar-row" title="${UI.esc(name)}: ${plural(cnt, 'item')} · ${plural(locUnits[name], 'unit')}">
-      <div class="bar-label">${UI.esc(name.split('(')[0].trim())}</div>
-      <div class="bar-track"><div class="bar-fill" style="width:${Math.round(cnt/maxLoc*100)}%"></div></div>
-      <div class="bar-val">${cnt}</div>
-    </div>
-  `).join('') + '<div class="kpi-chart-caption">Items with stock (qty &gt; 0)</div>' : '<div class="list-empty">No inventory with quantity on hand</div>';
-
-  // Job type bar chart
-  const jtCounts = {};
-  DB.jobs.forEach(j => { jtCounts[j.jobType] = (jtCounts[j.jobType] || 0) + 1; });
-  const topJT = Object.entries(jtCounts).sort((a,b) => b[1]-a[1]).slice(0,8);
-  const maxJT = topJT[0]?.[1] || 1;
-  document.getElementById('kpiJobTypeChart').innerHTML = topJT.length ? topJT.map(([t,cnt]) => `
-    <div class="bar-row">
-      <div class="bar-label">${UI.esc(t)}</div>
-      <div class="bar-track"><div class="bar-fill" style="width:${Math.round(cnt/maxJT*100)}%"></div></div>
-      <div class="bar-val">${cnt}</div>
-    </div>
-  `).join('') : '<div class="list-empty">No jobs</div>';
-
-  // Transaction activity last 30 days
-  const now = Date.now();
-  const days30 = 30 * 24 * 60 * 60 * 1000;
-  const txTypes = ['Receipt','Transfer','Relocation','Adjustment'];
-  const txColors = ['#27ae60','#e67e22','#3860b2','#8e44ad'];
-  const txCounts = txTypes.map(t => DB.transactions.filter(x => KPI_TX_GROUPS[t](x) && (now - new Date(x.timestamp).getTime()) < days30).length);
-  const maxTx = Math.max(...txCounts, 1);
-  document.getElementById('kpiTxChart').innerHTML = txTypes.map((t,i) => `
-    <div class="bar-row">
-      <div class="bar-label">${t}</div>
-      <div class="bar-track"><div class="bar-fill" style="width:${Math.round(txCounts[i]/maxTx*100)}%;background:${txColors[i]}"></div></div>
-      <div class="bar-val">${txCounts[i]}</div>
-    </div>
-  `).join('');
-}
-
-function renderDonutSVG(values, colors) {
-  const total = values.reduce((a,b) => a+b, 0) || 1;
-  const r = 50, cx = 60, cy = 60, stroke = 22;
-  let cumulative = 0;
-  const segments = values.map((v, i) => {
-    const pct = v / total;
-    if (pct >= 0.9999) return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${colors[i]}" opacity="0.85"/>`;
-    const start = cumulative;
-    cumulative += pct;
-    const startAngle = start * 2 * Math.PI - Math.PI/2;
-    const endAngle = cumulative * 2 * Math.PI - Math.PI/2;
-    const x1 = cx + r * Math.cos(startAngle);
-    const y1 = cy + r * Math.sin(startAngle);
-    const x2 = cx + r * Math.cos(endAngle);
-    const y2 = cy + r * Math.sin(endAngle);
-    const large = pct > 0.5 ? 1 : 0;
-    return `<path d="M ${cx} ${cy} L ${x1} ${y1} A ${r} ${r} 0 ${large} 1 ${x2} ${y2} Z" fill="${colors[i]}" opacity="0.85"/>`;
-  });
-  return `<svg viewBox="0 0 120 120" width="120" height="120">
-    ${segments.join('')}
-    <circle cx="${cx}" cy="${cy}" r="${stroke}" fill="white"/>
-    <text x="${cx}" y="${cy+5}" text-anchor="middle" font-size="14" font-weight="bold" fill="#23344f">${total}</text>
-  </svg>`;
-}
-
-// ============================================
-// ACTIVITY / WORK ACTIVITY TABLES
-// ============================================
-function renderActivityTable() {
-  const q = val('activitySearch').toLowerCase();
-  const items = DB.activity.filter(a => !q || a.userName.toLowerCase().includes(q) || a.actionPerformed.toLowerCase().includes(q) || a.activityDescription.toLowerCase().includes(q));
-  const body = document.getElementById('activityTableBody');
-  if (!items.length) {
-    body.innerHTML = '<tr class="table-empty"><td colspan="5">No activity records</td></tr>';
-    return;
-  }
-  body.innerHTML = items.map(a => `
-    <tr>
-      <td>${fmtDateTime(a.timestamp)}</td>
-      <td>${a.userName}</td>
-      <td>${a.actionPerformed}</td>
-      <td>${a.screenVisited}</td>
-      <td>${a.activityDescription}</td>
-    </tr>
-  `).join('');
-}
-
-function renderWorkActivityTable() {
-  const q = val('workActivitySearch').toLowerCase();
-  const items = DB.activity.filter(a => !a.actionPerformed.includes('Login') && !a.actionPerformed.includes('Logout') &&
-    (!q || a.userName.toLowerCase().includes(q) || a.actionPerformed.toLowerCase().includes(q) || a.stockNumber?.toLowerCase().includes(q))
-  );
-  const body = document.getElementById('workActivityTableBody');
-  if (!items.length) {
-    body.innerHTML = '<tr class="table-empty"><td colspan="6">No work activity</td></tr>';
-    return;
-  }
-  body.innerHTML = items.map(a => `
-    <tr>
-      <td>${fmtDateTime(a.timestamp)}</td>
-      <td>${a.userName}</td>
-      <td>${a.actionPerformed}</td>
-      <td>${a.stockNumber || '—'}</td>
-      <td>${a.activityDescription}</td>
-      <td>${a.quantity || '—'}</td>
-    </tr>
-  `).join('');
-}
-
-// ============================================
-// MASTER HOME
-// ============================================
-function renderMasterHome() {
-  document.getElementById('masterStatJobs').textContent = DB.jobs.length;
-  document.getElementById('masterStatStock').textContent = DB.stock.length;
-  document.getElementById('masterStatStorage').textContent = DB.storageLocations.length || DEFAULT_STORAGE_LOCATIONS.length;
-  document.getElementById('masterStatAssets').textContent = (DB.assets || []).length;
-  document.getElementById('masterStatProducts').textContent = (DB.products || []).length;
-  const dateEl = document.getElementById('masterHomeDate');
-  if (dateEl) dateEl.textContent = new Date().toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
-  if (typeof hydrateIcons === 'function') hydrateIcons(document.getElementById('page-masterhome'));
-}
-
-// ============================================
-// ADMIN HOME
-// ============================================
-function renderAdminHome() {
-  document.getElementById('adminStatUsers').textContent = DB.users.length;
-  document.getElementById('adminStatActiveUsers').textContent = DB.users.filter(u => u.status === 'Active').length;
-  document.getElementById('adminStatActivity').textContent = DB.activity.length;
-  const dateEl = document.getElementById('adminHomeDate');
-  if (dateEl) dateEl.textContent = new Date().toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
-  if (typeof hydrateIcons === 'function') hydrateIcons(document.getElementById('page-adminhome'));
-}
-
-// ============================================
-// EXPORT (professional Excel via excel-export.js)
-// ============================================
-function exportCSV(type) {
-  return exportExcel(type);
-}
-
-function exportAllData() {
-  return exportAllExcel();
-}
-
-// ============================================
-// SETTINGS
-// ============================================
-async function saveSetting(key, value) {
-  DB.settings[key] = value;
-  if (isApiMode()) {
-    try {
-      const updated = await ManageITApi.updateSettings(DB.settings);
-      DB.settings = updated;
-      DB.cacheLocal();
-    } catch (err) {
-      DB.save();
-      return toast(err.message || 'Failed to save setting to SQL', 'error');
-    }
-  } else {
-    DB.save();
-  }
-  toast('Setting saved', 'success');
-}
-
-function resetToDemo() {
-  localStorage.clear();
-  DB.users = []; DB.jobs = []; DB.stock = []; DB.activity = [];
-  DB.transactions = []; DB.storageLocations = []; DB.audits = []; DB.reconciliations = [];
-  DB.assets = []; DB.assetMaintenance = [];
-  DB.settings = {};
-  DB.seed();
-  toast('Demo data restored', 'success');
-  refreshPage(qs('.page.active')?.id?.replace('page-','') || 'dashboard');
-}
-
 // ============================================
 // INIT
 // ============================================
@@ -3476,7 +1059,7 @@ function setupUX() {
   UI.applyTableDensity();
   UI.setupBarcodeField('biFStockNum');
   UI.setupBarcodeField('boFStockNum');
-  FormDirty.watch('jobForm', ['fJobNumber', 'fJobType', 'fJobDesc', 'fJobOrderConf', 'fJobCategory', 'fJobStatus']);
+  FormDirty.watch('jobForm', ['fJobNumber', 'fJobType', 'fJobDesc', 'fJobOrderConf', 'fJobStatus']);
   FormDirty.watch('stockForm', ['fStockNumber', 'fPartDesc', 'fStockCategory', 'fPartNumber', 'fSerialNumber', 'fQty', 'fPoNumber', 'fStorageLocation', 'fTrayBin', 'fStockJobNum', 'fJobCatStock']);
   FormDirty.watch('userForm', ['fUserFirstName', 'fUserLastName', 'fUserSal', 'fUserPassword', 'fUserRole', 'fUserStatus']);
   document.getElementById('biFStockNum')?.addEventListener('input', () => updateTxSteps('bi', val('biFStockNum') ? 2 : 1));
@@ -3494,6 +1077,7 @@ async function init() {
   showAppLoader(true);
   await DB.initData();
   if (typeof refreshLoginLmsVisibility === 'function') refreshLoginLmsVisibility();
+  if (window.Engineering && typeof Engineering.ensure === 'function') Engineering.ensure();
   populateSelects();
   setupUX();
   if (typeof initSerialDropdowns === 'function') initSerialDropdowns();
@@ -3574,32 +1158,31 @@ const IMPORT_TYPE_LABELS = {
 // type + max mirror the SQL column definitions so Excel and SQL accept the same values.
 const IMPORT_FIELDS = {
   stock: [
-    { key: 'stockNumber',    label: 'Stock Number',      required: true,  max: 30,  aliases: ['stock number','stock #','stock no','stocknumber','stock_number','item number','item no','code','inventory code','item code','inventory number','inventory #'] },
+    { key: 'stockNumber',    label: 'Inventory Number',  required: true,  max: 30,  aliases: ['inventory number','inventory #','inventory no','stock number','stock #','stock no','stocknumber','stock_number','item number','item no','code','inventory code','item code'] },
     { key: 'partNumber',     label: 'Part Number',       required: false, max: 50,  aliases: ['part number','part #','part no','partnumber','part_number','part num'] },
-    { key: 'partDescription',label: 'Part Description',  required: false, max: 255, aliases: ['description','part description','desc','part desc','item description','name','part name'] },
+    { key: 'partDescription',label: 'Part Description',  required: false, max: 255, aliases: ['description','part description','desc','part desc','item description','part name'] },
     { key: 'serialNumber',   label: 'Serial Number',     required: false, max: 50,  aliases: ['serial','serial number','serial no','serialnumber','serial_number','s/n'] },
     { key: 'quantity',       label: 'Quantity',          required: false, type: 'int', aliases: ['quantity','qty','amount','stock qty','quantity on hand','qoh','unposted','on hand','onhand'] },
-    { key: 'stockCategory',  label: 'Stock Category',    required: false, max: 30,  aliases: ['category','stock category','type','stock type','cat','group'] },
-    { key: 'storageLocation',label: 'Storage Location',  required: false, max: 100, aliases: ['location','storage location','store','storage','bin location','warehouse'] },
-    { key: 'trayBin',        label: 'Tray / Bin',        required: false, max: 50,  aliases: ['tray','bin','tray/bin','bin number','tray number','slot'] },
+    { key: 'stockCategory',  label: 'Stock Category',    required: false, max: 30,  aliases: ['stock category','stock type','category','type','cat','group'] },
+    { key: 'storageLocation',label: 'Storage Location',  required: false, max: 100, aliases: ['storage location','location','store','storage','bin location','warehouse'] },
+    { key: 'trayBin',        label: 'Tray / Bin',        required: false, max: 50,  aliases: ['tray / bin','tray/bin','tray bin','traybin','tray','bin','bin number','tray number','slot'] },
     { key: 'poNumber',       label: 'PO Number',         required: false, max: 50,  aliases: ['po number','po#','purchase order','po','order number','po no'] },
     { key: 'jobNumber',      label: 'Job Number',        required: false, max: 30,  aliases: ['job number','job#','job no','job','job num'] },
-    { key: 'jobCategory',    label: 'Job Category',      required: false, max: 50,  aliases: ['job category','job cat','job type category'] },
+    { key: 'jobCategory',    label: 'Job Category',      required: false, max: 1,   aliases: ['job category','job cat','job type category','job type','jobcategory'] },
   ],
   jobs: [
-    { key: 'jobNumber',      label: 'Job Number',        required: true,  max: 30,  aliases: ['job number','job#','job no','job','number','job num','job_number'] },
-    { key: 'jobDescription', label: 'Job Description',   required: true,  max: 255, aliases: ['description','job description','desc','name','job name','title'] },
-    { key: 'jobType',        label: 'Job Type',          required: false, max: 1,   aliases: ['type','job type','category code','code'] },
+    { key: 'jobNumber',      label: 'Job Number',        required: true,  max: 30,  aliases: ['job number','job#','job no','job','job num','job_number'] },
+    { key: 'jobDescription', label: 'Job Description',   required: true,  max: 255, aliases: ['job description','description','desc','job name','title','job desc'] },
+    { key: 'jobType',        label: 'Job Category',      required: false, max: 1,   aliases: ['job category','job type','job cat','jobcategory','jobtype','category code','type','category'] },
     { key: 'orderConfirmation',label: 'Order Confirmation',required: false,max: 100, aliases: ['order confirmation','order conf','oc','order ref','reference','order number'] },
-    { key: 'category',       label: 'Job Category',      required: false, max: 50,  aliases: ['category','job category','cat'] },
     { key: 'status',         label: 'Status',            required: false, max: 20,  aliases: ['status','job status','state'] },
   ],
   users: [
-    { key: 'salNumber',      label: 'SAL Number',        required: true,  type: 'digits', max: 20, aliases: ['sal number','sal#','sal no','sal','employee number','emp no','staff number'] },
-    { key: 'firstName',      label: 'First Name',        required: true,  max: 50,  aliases: ['first name','firstname','first','given name','name'] },
-    { key: 'lastName',       label: 'Last Name',         required: true,  max: 50,  aliases: ['last name','lastname','surname','last','family name'] },
+    { key: 'salNumber',      label: 'SAL Number',        required: true,  type: 'sal', max: 20, aliases: ['sal number','sal#','sal no','sal no.','sal','employee number','emp no','staff number','employee #','salnumber'] },
+    { key: 'firstName',      label: 'First Name',        required: true,  max: 50,  aliases: ['first name','firstname','first','given name','full name','fullname','employee name'] },
+    { key: 'lastName',       label: 'Last Name',         required: false, max: 50,  aliases: ['last name','lastname','surname','last','family name'] },
     { key: 'password',       label: 'Password',          required: false, type: 'raw', max: 255, aliases: ['password','pass','pwd'] },
-    { key: 'role',           label: 'Role',              required: false, max: 20,  aliases: ['role','user role','access','level','type'] },
+    { key: 'role',           label: 'Role',              required: false, max: 30,  aliases: ['role','user role','access','level','user type'] },
     { key: 'status',         label: 'Status',            required: false, max: 20,  aliases: ['status','active','state'] },
     { key: 'canAccessLms',   label: 'LMS Access',        required: false, max: 10,  aliases: ['lms','lms access','can access lms','canaccesslms','scope of work'] },
   ],
@@ -3607,26 +1190,26 @@ const IMPORT_FIELDS = {
     { key: 'name',           label: 'Location Name',     required: true,  max: 100, aliases: ['location name','location','name','storage location','store','warehouse'] },
     { key: 'description',    label: 'Description',       required: false, max: 255, aliases: ['description','desc','details','notes'] },
     { key: 'building',       label: 'Building / Area',   required: false, max: 100, aliases: ['building','building / area','area','zone','section'] },
-    { key: 'type',           label: 'Type',              required: false, max: 50,  aliases: ['type','location type','storage type','hanel','shelf','bin','rack'] },
+    { key: 'type',           label: 'Type',              required: false, max: 50,  aliases: ['type','location type','storage type','hanel','shelf','rack'] },
   ],
   assets: [
     { key: 'assetNumber',    label: 'Asset Number',      required: true,  max: 30,  aliases: ['asset number','asset #','asset no','assetnumber','asset_number','tag number'] },
-    { key: 'assetName',      label: 'Asset Name',        required: true,  max: 255, aliases: ['asset name','name','description','title','equipment name'] },
+    { key: 'assetName',      label: 'Asset Name',        required: true,  max: 255, aliases: ['asset name','equipment name','name','title'] },
     { key: 'description',    label: 'Description',       required: false, max: 500, aliases: ['description','desc','details','notes'] },
-    { key: 'category',       label: 'Category',          required: false, max: 50,  aliases: ['category','type','asset category','asset type'] },
+    { key: 'category',       label: 'Category',          required: false, max: 50,  aliases: ['category','asset category','asset type','type'] },
     { key: 'manufacturer',   label: 'Manufacturer',      required: false, max: 100, aliases: ['manufacturer','make','brand','vendor'] },
     { key: 'model',          label: 'Model',             required: false, max: 100, aliases: ['model','model number','model no'] },
     { key: 'serialNumber',   label: 'Serial Number',     required: false, max: 80,  aliases: ['serial','serial number','serial no','s/n'] },
-    { key: 'assetTag',       label: 'Asset Tag',         required: false, max: 50,  aliases: ['asset tag','tag','barcode','qr','tag number'] },
+    { key: 'assetTag',       label: 'Asset Tag',         required: false, max: 50,  aliases: ['asset tag','tag','barcode','qr'] },
     { key: 'status',         label: 'Status',            required: false, max: 20,  aliases: ['status','asset status','state'] },
     { key: 'condition',      label: 'Condition',         required: false, max: 20,  aliases: ['condition','asset condition'] },
     { key: 'storageLocation',label: 'Location',          required: false, max: 100, aliases: ['location','storage location','storage','warehouse','site'] },
     { key: 'jobNumber',      label: 'Job Number',        required: false, max: 30,  aliases: ['job number','job','allocated job'] },
-    { key: 'assignedTo',     label: 'Assigned To',       required: false, max: 100, aliases: ['assigned to','custodian','owner','user','assigned'] },
+    { key: 'assignedTo',     label: 'Assigned To',       required: false, max: 100, aliases: ['assigned to','custodian','owner','assigned'] },
     { key: 'department',     label: 'Department',        required: false, max: 100, aliases: ['department','dept','division'] },
     { key: 'purchaseDate',   label: 'Purchase Date',     required: false, type: 'date', aliases: ['purchase date','acquired','date purchased'] },
-    { key: 'purchaseCost',   label: 'Purchase Cost',     required: false, type: 'decimal', aliases: ['purchase cost','cost','purchase price','value'] },
-    { key: 'currentValue',   label: 'Current Value',     required: false, type: 'decimal', aliases: ['current value','book value','net value'] },
+    { key: 'purchaseCost',   label: 'Purchase Cost',     required: false, type: 'decimal', aliases: ['purchase cost','cost','purchase price'] },
+    { key: 'currentValue',   label: 'Current Value',     required: false, type: 'decimal', aliases: ['current value','book value','net value','value'] },
     { key: 'warrantyExpiry', label: 'Warranty Expiry',   required: false, type: 'date', aliases: ['warranty expiry','warranty','warranty end'] },
     { key: 'nextInspectionDue', label: 'Next Inspection', required: false, type: 'date', aliases: ['next inspection','inspection due','next inspection due'] },
   ]
@@ -3698,6 +1281,26 @@ function importIsoDate(d) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
+/**
+ * Safe merge for import updates: empty / null source cells do not wipe existing values.
+ * Numeric keys only apply when the spreadsheet provided a real number (not blank).
+ */
+function importMergeUpdate(existing, patch, { numericKeys = [] } = {}) {
+  const out = { ...existing };
+  Object.keys(patch).forEach(key => {
+    const v = patch[key];
+    if (numericKeys.includes(key)) {
+      if (v === null || v === undefined || v === '') return;
+      out[key] = v;
+      return;
+    }
+    if (v === null || v === undefined) return;
+    if (typeof v === 'string' && !String(v).trim()) return;
+    out[key] = v;
+  });
+  return out;
+}
+
 function importNormalizeDate(raw) {
   if (raw === null || raw === undefined || raw === '') return { ok: true, value: null };
   if (raw instanceof Date) return isNaN(raw) ? { ok: false } : { ok: true, value: importIsoDate(raw) };
@@ -3729,17 +1332,30 @@ function parseSpreadsheetSheet(sheet) {
   if (!matrix.length) return { rows: [], headers: [], headerRowIndex: 0 };
 
   const norm = cell => String(cell || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-  const headerKeywords = ['code', 'description', 'desc', 'unposted', 'onhand', 'quantity', 'qty', 'group', 'unit', 'cost', 'value'];
+  const headerKeywords = [
+    'code', 'description', 'desc', 'unposted', 'onhand', 'quantity', 'qty', 'group', 'unit', 'cost', 'value',
+    'jobnumber', 'job', 'salnumber', 'sal', 'firstname', 'lastname', 'partnumber', 'inventorynumber', 'stocknumber',
+    'location', 'locationname', 'role', 'password', 'status', 'category', 'assetnumber', 'assetname', 'assettag',
+    'manufacturer', 'model', 'traybin', 'tray', 'bin', 'ponumber', 'orderconfirmation', 'building', 'department',
+    'assignedto', 'condition', 'serialnumber', 'discipline', 'source', 'countedqty'
+  ];
+  const idKeys = new Set([
+    'code', 'stocknumber', 'inventorynumber', 'jobnumber', 'salnumber', 'sal',
+    'locationname', 'location', 'assetnumber', 'partnumber', 'itemcode', 'stockcode'
+  ]);
+  const descKeys = [
+    'description', 'desc', 'firstname', 'fullname', 'assetname', 'lastname', 'partdescription', 'name'
+  ];
   let headerIdx = -1;
   let bestScore = 0;
 
   matrix.forEach((row, i) => {
     const cells = row.map(norm).filter(Boolean);
     if (!cells.length) return;
-    const hasCode = cells.some(c => c === 'code' || c === 'stocknumber' || c === 'inventorynumber');
-    const hasDesc = cells.some(c => c.includes('description') || c === 'desc');
+    const hasCode = cells.some(c => idKeys.has(c) || [...idKeys].some(k => c.includes(k) && c.length <= k.length + 4));
+    const hasDesc = cells.some(c => descKeys.some(k => c === k || c.includes(k)));
     const score = cells.filter(c => headerKeywords.some(k => c === k || c.includes(k))).length;
-    if (hasCode && hasDesc && score > bestScore) {
+    if ((hasCode || hasDesc) && score > bestScore) {
       bestScore = score;
       headerIdx = i;
     }
@@ -3748,7 +1364,8 @@ function parseSpreadsheetSheet(sheet) {
   if (headerIdx < 0) {
     headerIdx = matrix.findIndex(row => {
       const cells = row.map(norm);
-      return cells.some(c => c === 'code') && cells.some(c => c.includes('description') || c === 'desc');
+      return cells.some(c => idKeys.has(c) || c.includes('number')) &&
+        cells.some(c => descKeys.some(k => c === k || c.includes(k)));
     });
   }
   if (headerIdx < 0) headerIdx = 0;
@@ -3809,6 +1426,10 @@ function importValidateRow(row, fields, mapping) {
       const digits = String(raw ?? '').replace(/[\s\u00A0]/g, '');
       if (digits && !/^\d+$/.test(digits)) { issues.push(`${f.label}: digits only`); }
       values[f.key] = digits;
+    } else if (type === 'sal') {
+      const sal = normalizeSalNumber(String(raw ?? ''));
+      if (sal && !isValidSalNumber(sal)) { issues.push(`${f.label}: use letters/numbers (e.g. SAL10002), max 20 chars`); }
+      values[f.key] = sal;
     } else if (type === 'raw') {
       values[f.key] = String(raw ?? '').trim();
     } else {
@@ -3946,10 +1567,14 @@ function processImportFile(file) {
 
       document.getElementById('importNextBtn').disabled = false;
       const sage = importState.type === 'stock' ? detectSageInventoryMapping(importState.headers) : null;
+      const previewMap = sage || autoDetectMapping(IMPORT_FIELDS[importState.type] || [], importState.headers);
+      const matched = Object.keys(previewMap || {}).length;
       toast(
         sage
           ? `Sage export loaded — ${importState.rawRows.length} rows (Code / Description / Unposted)`
-          : `File loaded — ${importState.rawRows.length} rows, ${importState.headers.length} columns`,
+          : matched
+            ? `File loaded — ${importState.rawRows.length} rows, ${matched} headings matched automatically`
+            : `File loaded — ${importState.rawRows.length} rows, ${importState.headers.length} columns`,
         'success'
       );
     } catch(err) {
@@ -3990,25 +1615,56 @@ function detectSageInventoryMapping(headers) {
 }
 
 function autoDetectMapping(fields, headers) {
-  const mapping = {};
   const normalise = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-  const normHeaders = headers.map(h => ({ raw: h, norm: normalise(h) }));
+  const normHeaders = headers.map(h => ({ raw: h, norm: normalise(h) })).filter(h => h.norm);
+  const candidates = [];
 
   fields.forEach(f => {
-    const aliases = [f.label, ...f.aliases].map(normalise).filter(Boolean);
-    let matched = normHeaders.find(h => aliases.includes(h.norm));
-    if (!matched) {
-      matched = normHeaders.find(h =>
-        f.aliases.some(a => {
-          const na = normalise(a);
-          if (na.length < 4) return false;
-          return h.norm === na || h.norm.endsWith(na) || h.norm.startsWith(na);
-        })
-      );
-    }
-    if (matched) mapping[f.key] = matched.raw;
+    const labelN = normalise(f.label);
+    const aliasNs = [...new Set([f.label, ...(f.aliases || [])].map(normalise).filter(Boolean))];
+    normHeaders.forEach(h => {
+      let score = 0;
+      if (h.norm === labelN) score = 100;
+      else if (aliasNs.includes(h.norm)) score = 85;
+      else {
+        for (const a of aliasNs) {
+          if (a.length < 4) continue;
+          if (h.norm.startsWith(a) || h.norm.endsWith(a)) {
+            score = Math.max(score, 45 + Math.min(a.length, 25));
+          } else if (a.length >= 6 && h.norm.includes(a)) {
+            score = Math.max(score, 35);
+          }
+        }
+      }
+      if (score > 0) {
+        candidates.push({
+          key: f.key,
+          header: h.raw,
+          headerNorm: h.norm,
+          score,
+          required: !!f.required,
+          aliasLen: Math.max(...aliasNs.filter(a => a === h.norm || h.norm.includes(a)).map(a => a.length), 0)
+        });
+      }
+    });
   });
 
+  candidates.sort((a, b) =>
+    b.score - a.score ||
+    (b.required ? 1 : 0) - (a.required ? 1 : 0) ||
+    b.aliasLen - a.aliasLen ||
+    b.headerNorm.length - a.headerNorm.length
+  );
+
+  const mapping = {};
+  const usedHeaders = new Set();
+  const usedFields = new Set();
+  candidates.forEach(c => {
+    if (usedFields.has(c.key) || usedHeaders.has(c.headerNorm)) return;
+    mapping[c.key] = c.header;
+    usedFields.add(c.key);
+    usedHeaders.add(c.headerNorm);
+  });
   return mapping;
 }
 
@@ -4024,18 +1680,22 @@ function buildMappingUI() {
     importState.sageFormat = false;
   }
 
+  const requiredOk = fields.filter(f => f.required).every(f => importState.mapping[f.key]);
+  const mappedPairs = fields
+    .filter(f => importState.mapping[f.key])
+    .map(f => `${importState.mapping[f.key]} → ${f.label}`);
+  importState.autoMapped = requiredOk && mappedPairs.length > 0;
+
   const blankOpt = '<option value="">— skip this field —</option>';
+  const typeLabel = IMPORT_TYPE_LABELS[importState.type] || 'rows';
 
   document.getElementById('importSheetInfo').textContent =
     `${importState.rawRows.length} rows · ${importState.headers.length} columns detected` +
-    (importState.sageFormat ? ' · Sage inventory export detected' : '');
+    (importState.sageFormat
+      ? ' · Sage inventory export detected'
+      : (importState.autoMapped ? ` · ${mappedPairs.length} headings matched automatically` : ''));
 
-  document.getElementById('importMappingGrid').innerHTML = importState.sageFormat
-    ? `<div class="import-sage-banner">
-        Sage inventory export — columns mapped automatically
-        <span class="import-sage-cols">Code → Stock Number · Description → Part Description · Unposted → Quantity</span>
-      </div>`
-    : fields.map(f => `
+  const mappingSelects = fields.map(f => `
     <div class="form-group">
       <label class="form-label" style="${f.required ? 'color:var(--navy)' : ''}">
         ${f.label}${f.required ? ' <span class="required">*</span>' : ''}
@@ -4048,8 +1708,20 @@ function buildMappingUI() {
     </div>
   `).join('');
 
+  document.getElementById('importMappingGrid').innerHTML = importState.sageFormat
+    ? `<div class="import-sage-banner">
+        Sage inventory export — columns mapped automatically
+        <span class="import-sage-cols">Code → Inventory Number · Description → Part Description · Unposted → Quantity</span>
+      </div>`
+    : (importState.autoMapped
+      ? `<div class="import-sage-banner">
+          Headings mapped automatically for ${UI.esc(typeLabel)}
+          <span class="import-sage-cols">${mappedPairs.map(p => UI.esc(p)).join(' · ')}</span>
+        </div>${mappingSelects}`
+      : mappingSelects);
+
   const hideInvalid = document.getElementById('importHideInvalid');
-  if (hideInvalid) hideInvalid.checked = !!importState.sageFormat;
+  if (hideInvalid) hideInvalid.checked = !!(importState.sageFormat || importState.autoMapped);
 
   importRevalidate();
 }
@@ -4079,12 +1751,13 @@ function importRevalidate() {
 
   const validCount = importState.rowInfo.filter(i => i.valid).length;
   const infoEl = document.getElementById('importSheetInfo');
-  if (infoEl && importState.sageFormat && validCount > 0) {
-    infoEl.textContent = `${validCount} inventory items ready to import`;
+  if (infoEl && (importState.sageFormat || importState.autoMapped) && validCount > 0) {
+    const label = IMPORT_TYPE_LABELS[importState.type] || 'rows';
+    infoEl.textContent = `${validCount} ${label.toLowerCase()} ready to import`;
   }
 
   const runBtn = document.getElementById('importRunBtn');
-  if (runBtn && importState.sageFormat && validCount > 0) {
+  if (runBtn && (importState.sageFormat || importState.autoMapped) && validCount > 0) {
     runBtn.innerHTML = iconLabel('upload', `Import ${validCount} items`);
   }
 
@@ -4217,82 +1890,161 @@ async function runImportAsync() {
         const stockNumber = get('stockNumber');
         if (!stockNumber) { errors++; return; }
         const existing = DB.stock.find(s => s.stockNumber === stockNumber);
-        const data = {
+        const catRaw = normaliseCategory(get('stockCategory'));
+        const jobCatRaw = normaliseJobLetter(get('jobCategory'));
+        const patch = {
           stockNumber,
           partNumber:      get('partNumber'),
-          partDescription: get('partDescription') || stockNumber,
+          partDescription: get('partDescription'),
           serialNumber:    get('serialNumber'),
-          quantity:        rowValues.quantity ?? 0,
-          stockCategory:   normaliseCategory(get('stockCategory')) || 'Production Inventory',
+          quantity:        rowValues.quantity,
+          stockCategory:   catRaw,
           storageLocation: get('storageLocation'),
           trayBin:         get('trayBin'),
           poNumber:        get('poNumber'),
           jobNumber:       get('jobNumber'),
-          jobCategory:     normaliseJobCategory(get('jobCategory')) || get('jobCategory') || '',
+          jobCategory:     jobCatRaw,
         };
         if (existing) {
           if (dupMode === 'skip') { skipped++; return; }
-          if (dupMode === 'update') { Object.assign(existing, data); updated++; return; }
+          if (dupMode === 'update') {
+            // Empty cells keep existing Tray/Bin, qty, category, etc. (safe round-trip)
+            Object.assign(existing, importMergeUpdate(existing, patch, { numericKeys: ['quantity'] }));
+            if (!existing.partDescription) existing.partDescription = existing.stockNumber;
+            updated++;
+            return;
+          }
+          // dupMode === 'add' creates another row (override off)
         }
-        DB.stock.push({ id: uid(), ...data, createdAt: new Date().toISOString() });
+        DB.stock.push({
+          id: uid(),
+          stockNumber,
+          partNumber: get('partNumber'),
+          partDescription: get('partDescription') || stockNumber,
+          serialNumber: get('serialNumber'),
+          quantity: rowValues.quantity ?? 0,
+          stockCategory: catRaw || 'Production Inventory',
+          storageLocation: get('storageLocation'),
+          trayBin: get('trayBin'),
+          poNumber: get('poNumber'),
+          jobNumber: get('jobNumber'),
+          jobCategory: jobCatRaw || '',
+          createdAt: new Date().toISOString()
+        });
         added++;
 
       } else if (importState.type === 'jobs') {
-        const jobNumber = get('jobNumber');
+        const jobNumber = String(get('jobNumber') || '').trim();
         if (!jobNumber) { errors++; return; }
         const existing = DB.jobs.find(j => j.jobNumber === jobNumber);
-        const data = {
+        const jobTypeRaw = normaliseJobLetter(get('jobType'));
+        const statusRaw = normaliseStatus(get('status'));
+        const patch = {
           jobNumber,
-          jobDescription:    get('jobDescription') || jobNumber,
-          jobType:           get('jobType').toUpperCase() || 'A',
-          orderConfirmation: get('orderConfirmation'),
-          category:          normaliseJobCategory(get('category')) || 'Production Inventory',
-          status:            normaliseStatus(get('status')) || 'Active',
+          jobDescription:    String(get('jobDescription') || '').trim(),
+          jobType:           jobTypeRaw,
+          orderConfirmation: String(get('orderConfirmation') || '').trim(),
+          status:            statusRaw,
         };
         if (existing) {
           if (dupMode === 'skip') { skipped++; return; }
-          if (dupMode === 'update') { Object.assign(existing, data); updated++; return; }
+          if (dupMode === 'update') {
+            Object.assign(existing, importMergeUpdate(existing, patch));
+            if (!existing.jobDescription) existing.jobDescription = existing.jobNumber;
+            if (!existing.jobType) existing.jobType = 'A';
+            if (!existing.status) existing.status = 'Active';
+            updated++;
+            return;
+          }
+          // dupMode === 'add' falls through to create another row
         }
-        DB.jobs.push({ id: uid(), ...data, createdAt: new Date().toISOString() });
+        DB.jobs.push({
+          id: uid(),
+          jobNumber,
+          jobDescription: String(get('jobDescription') || jobNumber).trim(),
+          jobType: jobTypeRaw || 'A',
+          orderConfirmation: String(get('orderConfirmation') || '').trim(),
+          category: '',
+          status: statusRaw || 'Active',
+          createdAt: new Date().toISOString()
+        });
         added++;
 
       } else if (importState.type === 'users') {
-        const salNumber = get('salNumber');
-        const firstName = get('firstName');
-        const lastName  = get('lastName');
+        let salNumber = normalizeSalNumber(get('salNumber'));
+        let firstName = String(get('firstName') || '').trim();
+        let lastName  = String(get('lastName') || '').trim();
+        if (firstName && !lastName && /\s/.test(firstName)) {
+          const parts = firstName.split(/\s+/);
+          firstName = parts[0];
+          lastName = parts.slice(1).join(' ');
+        }
         if (!salNumber || !firstName) { errors++; return; }
-        if (!/^\d+$/.test(salNumber)) { errors++; return; }
-        const existing = DB.users.find(u => u.salNumber === salNumber);
+        if (!isValidSalNumber(salNumber)) { errors++; return; }
+        const existing = DB.users.find(u => normalizeSalNumber(u.salNumber) === salNumber);
         const lmsRaw = String(get('canAccessLms') || '').trim().toLowerCase();
-        const data = {
-          salNumber, firstName, lastName,
-          password: get('password') || 'changeme',
-          role:     normaliseRole(get('role')) || 'user',
-          status:   normaliseStatus(get('status')) || 'Active',
-          canAccessLms: ['1', 'true', 'yes', 'y'].includes(lmsRaw),
+        const pwd = String(get('password') || '').trim();
+        const roleRaw = get('role') ? normaliseRole(get('role')) : '';
+        const statusRaw = normaliseStatus(get('status'));
+        const patch = {
+          salNumber, firstName,
+          lastName,
+          role: roleRaw,
+          status: statusRaw,
         };
+        if (lmsRaw) {
+          if (['1', 'true', 'yes', 'y'].includes(lmsRaw)) patch.canAccessLms = true;
+          else if (['0', 'false', 'no', 'n'].includes(lmsRaw)) patch.canAccessLms = false;
+        }
+        // Password only when spreadsheet cell is present/non-empty — never blank on re-import
+        if (pwd) patch.password = pwd;
         if (existing) {
           if (dupMode === 'skip') { skipped++; return; }
-          if (dupMode === 'update') { Object.assign(existing, data); updated++; return; }
+          if (dupMode === 'update') {
+            Object.assign(existing, importMergeUpdate(existing, patch));
+            if (!existing.role) existing.role = 'viewer';
+            if (!existing.status) existing.status = 'Active';
+            updated++;
+            return;
+          }
         }
-        DB.users.push({ id: uid(), ...data, createdAt: new Date().toISOString() });
+        DB.users.push({
+          id: uid(),
+          salNumber, firstName, lastName: lastName || '',
+          role: roleRaw || 'viewer',
+          status: statusRaw || 'Active',
+          canAccessLms: patch.canAccessLms === true,
+          password: pwd || 'changeme',
+          createdAt: new Date().toISOString()
+        });
         added++;
 
       } else if (importState.type === 'storage') {
         const name = get('name');
         if (!name) { errors++; return; }
         const existing = DB.storageLocations.find(s => s.name.toLowerCase() === name.toLowerCase());
-        const data = {
+        const patch = {
           name,
           description: get('description'),
           building: get('building'),
-          type: get('type') || 'Other',
+          type: get('type'),
         };
         if (existing) {
           if (dupMode === 'skip') { skipped++; return; }
-          if (dupMode === 'update') { Object.assign(existing, data); updated++; return; }
+          if (dupMode === 'update') {
+            Object.assign(existing, importMergeUpdate(existing, patch));
+            if (!existing.type) existing.type = 'Other';
+            updated++;
+            return;
+          }
         }
-        DB.storageLocations.push({ id: uid(), ...data });
+        DB.storageLocations.push({
+          id: uid(),
+          name,
+          description: get('description'),
+          building: get('building'),
+          type: get('type') || 'Other'
+        });
         added++;
 
       } else if (importState.type === 'assets') {
@@ -4300,7 +2052,42 @@ async function runImportAsync() {
         if (!assetNumber) { errors++; return; }
         if (!DB.assets) DB.assets = [];
         const existing = DB.assets.find(a => a.assetNumber === assetNumber);
-        const data = {
+        const patch = {
+          assetNumber,
+          assetName: get('assetName'),
+          description: get('description'),
+          category: get('category'),
+          manufacturer: get('manufacturer'),
+          model: get('model'),
+          serialNumber: get('serialNumber'),
+          assetTag: get('assetTag'),
+          status: get('status'),
+          condition: get('condition'),
+          storageLocation: get('storageLocation'),
+          jobNumber: get('jobNumber'),
+          assignedTo: get('assignedTo'),
+          department: get('department'),
+          purchaseDate: rowValues.purchaseDate,
+          purchaseCost: rowValues.purchaseCost,
+          currentValue: rowValues.currentValue,
+          warrantyExpiry: rowValues.warrantyExpiry,
+          nextInspectionDue: rowValues.nextInspectionDue,
+        };
+        if (existing) {
+          if (dupMode === 'skip') { skipped++; return; }
+          if (dupMode === 'update') {
+            Object.assign(existing, importMergeUpdate(existing, patch, {
+              numericKeys: ['purchaseCost', 'currentValue']
+            }));
+            if (!existing.assetName) existing.assetName = existing.assetNumber;
+            if (!existing.status) existing.status = 'Active';
+            if (!existing.condition) existing.condition = 'Good';
+            updated++;
+            return;
+          }
+        }
+        DB.assets.push({
+          id: uid(),
           assetNumber,
           assetName: get('assetName') || assetNumber,
           description: get('description'),
@@ -4320,13 +2107,9 @@ async function runImportAsync() {
           currentValue: rowValues.currentValue ?? null,
           warrantyExpiry: rowValues.warrantyExpiry ?? null,
           nextInspectionDue: rowValues.nextInspectionDue ?? null,
-          notes: ''
-        };
-        if (existing) {
-          if (dupMode === 'skip') { skipped++; return; }
-          if (dupMode === 'update') { Object.assign(existing, data); updated++; return; }
-        }
-        DB.assets.push({ id: uid(), ...data, createdAt: new Date().toISOString() });
+          notes: '',
+          createdAt: new Date().toISOString()
+        });
         added++;
       }
     } catch(e) { errors++; }
@@ -4337,6 +2120,8 @@ async function runImportAsync() {
     clearTimeout(DB._syncTimer);
     try {
       await DB.syncToApi();
+      // Reload so imported UUID rows get server IDs — fixes blank save after import
+      await DB.loadFromApi();
     } catch (e) {
       toast('Imported locally but could not save to server — click Retry in the status bar', 'error');
     }
@@ -4379,9 +2164,19 @@ function normaliseStatus(raw) {
   return '';
 }
 function normaliseRole(raw) {
-  const r = (raw || '').toLowerCase();
+  if (!raw && raw !== 0) return 'viewer';
+  if (typeof ManageITPerms !== 'undefined' && ManageITPerms.normalizeRole) {
+    const mapped = ManageITPerms.normalizeRole(String(raw).trim());
+    if (mapped && ManageITPerms.ROLE_LABELS && ManageITPerms.ROLE_LABELS[mapped]) return mapped;
+  }
+  const r = String(raw || '').toLowerCase().trim();
   if (r.includes('admin') || r === '1') return 'admin';
-  return 'user';
+  if (r.includes('captur') || r.includes('stock')) return 'stockCapturer';
+  if (r.includes('approv')) return 'approver';
+  if (r.includes('store') || r.includes('manager')) return 'storeManager';
+  if (r.includes('audit')) return 'auditor';
+  if (r.includes('view') || r === 'user' || r === '0') return 'viewer';
+  return 'viewer';
 }
 
 // Download import template (headers only — no sample rows)
@@ -4392,9 +2187,10 @@ async function downloadImportTemplate(type) {
     if (ok) return;
   }
   const templates = {
-    stock: [['Inventory Number','Part Number','Part Description','Serial Number','Quantity','Category','Storage Location','Tray / Bin','PO Number','Job Number','Job Category']],
-    jobs:  [['Job Number','Job Description','Job Type','Order Confirmation','Job Category','Status']],
-    users: [['SAL Number','First Name','Last Name','Password','Role','Status']],
+    stock: [['Inventory Number','Part Number','Part Description','Serial Number','Stock Category','Quantity','Storage Location','Tray / Bin','PO Number','Job Number','Job Category']],
+    jobs:  [['Job Number','Job Description','Job Category','Order Confirmation','Status']],
+    users: [['SAL Number','First Name','Last Name','Password','Role','Status','LMS Access']],
+    bom:   [['Part Number','Description','Qty','Discipline','Source']],
     storage: [['Location Name','Description','Building / Area','Type']],
     assets: [['Asset Number','Asset Name','Description','Category','Manufacturer','Model','Serial Number','Asset Tag','Status','Condition','Location','Job Number','Assigned To','Department','Purchase Date','Purchase Cost','Current Value','Warranty Expiry','Next Inspection']],
   };

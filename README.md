@@ -16,7 +16,7 @@ Storage Management Systems (PTY) Ltd — Stock-IT inventory & job management.
 
 ```
 ManageIT/
-├── frontend/public/          # ERP web app (index.html, app.js, api.js, ui.js, styles.css, config.js)
+├── frontend/public/          # ERP web app (index.html, app.js, portals/<portal>/ screens, api.js, ui.js, styles.css)
 ├── backend/ManageIT.Api/     # REST API bridging frontend ↔ SQL Server
 └── backend/ManageIT_SQL/     # Database deployment scripts 00–09 (SSMS / sqlcmd)
 ```

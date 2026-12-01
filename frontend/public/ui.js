@@ -41,7 +41,7 @@ const UI = {
   },
 
   jobTypeOptions(selected = '') {
-    return '<option value="">Select type…</option>' + JOB_TYPES.map(t =>
+    return '<option value="">Select category…</option>' + JOB_TYPES.map(t =>
       `<option value="${UI.esc(t)}"${t === selected ? ' selected' : ''}>${UI.esc(t)}</option>`
     ).join('');
   },

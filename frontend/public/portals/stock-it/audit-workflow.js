@@ -715,8 +715,11 @@ const AuditWF = (() => {
       });
       const qtyHeader = headers.find(h => {
         const n = norm(h);
-        return ['countedqty', 'countedquantity', 'countqty', 'qty', 'quantity', 'physicalqty', 'physicalcount'].includes(n)
-          || n.includes('counted');
+        return ['countedqty', 'countedquantity', 'countqty', 'physicalqty', 'physicalcount'].includes(n)
+          || n.includes('counted') || n.includes('physical');
+      }) || headers.find(h => {
+        const n = norm(h);
+        return n === 'qty' || n === 'quantity';
       });
       if (!stockHeader) return toast('Could not find Inventory Number / Stock # column', 'error');
       if (!qtyHeader) return toast('Could not find Counted Qty column', 'error');
