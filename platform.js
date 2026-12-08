@@ -1,5 +1,11 @@
 (function () {
   const ua = navigator.userAgent || "";
+
+  window.deferredInstallPrompt = window.deferredInstallPrompt || null;
+  window.addEventListener("beforeinstallprompt", function (event) {
+    event.preventDefault();
+    window.deferredInstallPrompt = event;
+  });
   const touchMac = navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1;
   const iOS = /iPad|iPhone|iPod/.test(ua) || touchMac;
   const android = /Android/i.test(ua);
@@ -15,40 +21,72 @@
     return "Linux computer";
   }
 
+  function browserKind() {
+    if (/Edg\//.test(ua)) return "edge";
+    if (/OPR\//.test(ua)) return "opera";
+    if (/Firefox\//.test(ua)) return "firefox";
+    if (/SamsungBrowser\//.test(ua)) return "samsung";
+    if (/Chrome\//.test(ua) || /CriOS\//.test(ua)) return "chrome";
+    if (/Safari\//.test(ua)) return "safari";
+    return "other";
+  }
+
   function stepsFor(kind) {
-    if (kind === "ios") {
+    const browser = browserKind();
+    if (kind === "ios" || (browser === "safari" && kind !== "mac")) {
       return [
-        "Open this app in Safari. Chrome on iPhone and iPad cannot add it to the home screen.",
+        "Open this page in Safari. Chrome on iPhone and iPad cannot add it to the home screen.",
         "Tap the Share button.",
         "Tap Add to Home Screen, then Add.",
-        "Open LMS Scope of Work from the home screen. It opens full screen, like an installed app.",
+        "Open LMS Scope of Work from the home screen.",
       ];
     }
     if (kind === "android") {
+      if (browser === "samsung") {
+        return [
+          "Tap the menu at the bottom or top of the Samsung browser.",
+          "Tap Add page to, then Home screen.",
+          "Tap Add. The app icon appears with your other apps.",
+        ];
+      }
+      if (browser === "firefox") {
+        return [
+          "Tap the menu button in Firefox.",
+          "Tap Add to Home screen, then Add.",
+        ];
+      }
       return [
-        "Open this app in Chrome.",
-        "Tap Install on this device, or Install App in the header when it appears.",
-        "If those are not shown, open the Chrome menu and tap Install app or Add to Home screen.",
-        "The icon is then listed with your other apps. A Blackview tablet uses this same step.",
+        "Tap the three-dot menu at the top-right of Chrome.",
+        "Tap Install app. If that line is missing, tap Add to Home screen.",
+        "Tap Install. A Blackview tablet uses this same menu.",
       ];
     }
-    if (kind === "windows") {
+    if (browser === "firefox") {
       return [
-        "In Chrome or Edge, click Install App in the header, or the install icon in the address bar.",
-        "That puts LMS Scope of Work on this PC without the large setup file.",
-        "The Windows setup file is only for the separate desktop program.",
+        "Firefox on a computer cannot install this app.",
+        "Open this same address in Microsoft Edge or Google Chrome.",
+        "Click Install on this device again.",
       ];
     }
-    if (kind === "mac") {
+    if (browser === "edge") {
       return [
-        "In Chrome or Edge, click Install App in the header, or the install icon in the address bar.",
-        "The app is added to Launchpad and the Dock.",
-        "In Safari, choose File, then Add to Dock.",
+        "Click the three-dot menu at the top-right of the Edge window. That menu belongs to Edge, not to this page.",
+        "Click Apps.",
+        "Click Install this site as an app.",
+        "Click Install. The app is added to the Start menu.",
+      ];
+    }
+    if (browser === "safari") {
+      return [
+        "In Safari, open the File menu.",
+        "Click Add to Dock, then Add.",
       ];
     }
     return [
-      "In Chrome or Edge, click Install App in the header, or the install icon in the address bar.",
-      "Confirm the install. The app is added to your application menu.",
+      "Click the three-dot menu at the top-right of the Chrome window. That menu belongs to Chrome, not to this page.",
+      "Click Cast, save, and share.",
+      "Click Install page as app.",
+      "Click Install. The app is added to the Start menu, Dock, or app list.",
     ];
   }
 
@@ -71,8 +109,9 @@
     const sheet = document.createElement("div");
     sheet.id = "lms-platform-sheet";
     sheet.className = "lms-platform-sheet";
+    sheet.style.cssText = "position:fixed;inset:0;z-index:2147483646;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(28,35,42,.55);";
     sheet.innerHTML =
-      '<div class="lms-platform-card" role="dialog" aria-modal="true" aria-labelledby="lms-platform-title">' +
+      '<div class="lms-platform-card" role="dialog" aria-modal="true" aria-labelledby="lms-platform-title" style="width:min(520px,100%);max-height:min(85vh,720px);overflow:auto;background:#fff;color:#1a1f24;border-radius:16px;padding:1.25rem;font-family:Segoe UI,Tahoma,sans-serif;">' +
       '<h2 id="lms-platform-title">Install on this ' + deviceName() + "</h2>" +
       "<ol>" +
       stepsFor(kind)
@@ -91,10 +130,15 @@
   }
 
   async function installOnThisDevice() {
-    const prompt = window.deferredInstallPrompt;
-    if (prompt && typeof prompt.prompt === "function") {
-      await prompt.prompt();
-      return;
+    const promptEvent = window.deferredInstallPrompt;
+    if (promptEvent && typeof promptEvent.prompt === "function") {
+      closeSheet();
+      try {
+        await promptEvent.prompt();
+        const choice = await promptEvent.userChoice;
+        window.deferredInstallPrompt = null;
+        if (choice && choice.outcome === "accepted") return;
+      } catch (_) {}
     }
     showSheet();
   }
@@ -184,8 +228,8 @@
       ". Phones, tablets, and computers all use this page.</p>" +
       "</section>" +
       '<section class="content">' +
-      '<a class="download-btn" href="./index.html">Open the app</a>' +
-      '<button type="button" class="download-btn download-btn-secondary" id="lms-install-now">Install on this device</button>' +
+      '<button type="button" class="download-btn" id="lms-install-now">Install on this device</button>' +
+      '<a class="download-btn download-btn-secondary" href="./index.html">Open in the browser</a>' +
       "<ol class=\"steps\">" +
       stepsFor(kind)
         .map(function (step) {
