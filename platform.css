@@ -1,0 +1,123 @@
+/* Tablet and phone layout for the installed web app. */
+@media (max-width: 1100px) {
+  .app-header {
+    padding: calc(0.5rem + env(safe-area-inset-top)) 0.75rem 0.45rem;
+  }
+
+  .app-main {
+    padding: 1rem 0.75rem calc(1rem + env(safe-area-inset-bottom));
+  }
+
+  .site-documents-layout,
+  .wizard-fill-pair,
+  .wizard-terminal-type-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .wizard-bowser-grid,
+  .wizard-terminal-kind-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .quotes-detail-head,
+  .page-toolbar,
+  .budget-doc-header,
+  .terminal-documents-head {
+    flex-wrap: wrap;
+  }
+
+  .questionnaire-table-wrap,
+  .budget-table-wrap,
+  .costings-doc .budget-table-wrap,
+  .calculations-doc .budget-table-wrap {
+    max-width: 100%;
+    overflow: auto;
+  }
+}
+
+@media (max-width: 720px) {
+  .wizard-bowser-grid,
+  .wizard-terminal-kind-grid,
+  .site-documents-list-two-col {
+    grid-template-columns: 1fr;
+  }
+
+  .nav-link,
+  .btn-primary,
+  .btn-install,
+  .btn-download,
+  .wizard-fleet-stepper button {
+    min-height: 44px;
+  }
+
+  .brand-tagline {
+    display: none;
+  }
+}
+
+@media (pointer: coarse) {
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+
+.btn-other-devices {
+  background: #394754;
+}
+
+.lms-platform-sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background: rgba(28, 35, 42, 0.55);
+}
+
+.lms-platform-card {
+  width: min(520px, 100%);
+  max-height: min(85vh, 720px);
+  overflow: auto;
+  background: #fff;
+  color: #1a1f24;
+  border-radius: 16px;
+  padding: 1.25rem 1.25rem 1rem;
+  box-shadow: 0 16px 40px rgba(28, 35, 42, 0.2);
+}
+
+.lms-platform-card h2 {
+  margin: 0 0 0.75rem;
+  font-size: 1.25rem;
+}
+
+.lms-platform-card ol {
+  margin: 0;
+  padding-left: 1.2rem;
+  line-height: 1.5;
+}
+
+.lms-platform-card li + li {
+  margin-top: 0.45rem;
+}
+
+.lms-platform-note {
+  margin: 1rem 0 0;
+  color: #5c6b7a;
+  font-size: 0.92rem;
+}
+
+.lms-platform-close {
+  margin-top: 1rem;
+  width: 100%;
+  border: none;
+  border-radius: 10px;
+  padding: 0.85rem 1rem;
+  background: #669900;
+  color: white;
+  font-weight: 700;
+  cursor: pointer;
+}
