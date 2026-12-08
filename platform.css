@@ -67,6 +67,34 @@
   background: #394754;
 }
 
+.site-layout-switch {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  margin: 0 0 0.9rem;
+}
+
+.site-layout-switch-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: center;
+}
+
+.site-layout-switch-row > span {
+  min-width: 4.5rem;
+  color: #5c6b7a;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.layout-yes-no-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .lms-platform-sheet {
   position: fixed;
   inset: 0;

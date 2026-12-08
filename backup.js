@@ -166,7 +166,7 @@
   }
 
   function mountUi() {
-    if (document.getElementById("lms-backup-bar")) return;
+    return;
 
     const style = document.createElement("style");
     style.textContent = `
