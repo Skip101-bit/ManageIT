@@ -99,28 +99,34 @@
     showSheet();
   }
 
+  let installerAvailable = false;
+
+  function addOtherDevicesButton(button) {
+    const actions = button.parentElement;
+    if (!actions || actions.querySelector(".btn-other-devices")) return;
+    const other = document.createElement("button");
+    other.type = "button";
+    other.className = "btn-download btn-other-devices";
+    other.textContent = "Phone, tablet, or other computer";
+    other.addEventListener("click", function (event) {
+      event.preventDefault();
+      event.stopPropagation();
+      window.location.href = "./download.html";
+    });
+    actions.appendChild(other);
+  }
+
   function armDownloadButton(button) {
-    if (button.dataset.lmsArmed === "1") return;
-    button.dataset.lmsArmed = "1";
-    if (windows) {
-      const actions = button.parentElement;
-      if (actions && !actions.querySelector(".btn-other-devices")) {
-        const other = document.createElement("button");
-        other.type = "button";
-        other.className = "btn-download btn-other-devices";
-        other.textContent = "Phone, tablet, or other computer";
-        other.addEventListener("click", function (event) {
-          event.preventDefault();
-          event.stopPropagation();
-          window.location.href = "./download.html";
-        });
-        actions.appendChild(other);
-      }
+    const mode = windows && installerAvailable ? "exe" : "install";
+    if (button.dataset.lmsArmed === mode) {
+      if (button.textContent !== installLabel()) button.textContent = installLabel();
       return;
     }
+    button.dataset.lmsArmed = mode;
+    addOtherDevicesButton(button);
+    if (mode === "exe") return;
 
-    const label = iOS ? "Add to Home Screen" : "Install on this device";
-    if (button.textContent !== label) button.textContent = label;
+    if (button.textContent !== installLabel()) button.textContent = installLabel();
     button.addEventListener(
       "click",
       function (event) {
@@ -132,6 +138,13 @@
     );
   }
 
+  function installLabel() {
+    if (windows && installerAvailable) return "Download for Windows";
+    if (iOS) return "Add to Home Screen";
+    if (windows) return "Install on this PC";
+    return "Install on this device";
+  }
+
   function watchInstallButtons() {
     if (desktop || !document.body) return;
     const scan = function () {
@@ -140,9 +153,18 @@
         armDownloadButton(button);
       });
     };
-    const observer = new MutationObserver(scan);
-    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
-    scan();
+    fetch("./downloads/LMS-Scope-of-Work-Setup.exe", { method: "HEAD" })
+      .then(function (response) {
+        installerAvailable = response.ok;
+      })
+      .catch(function () {
+        installerAvailable = false;
+      })
+      .then(function () {
+        const observer = new MutationObserver(scan);
+        observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+        scan();
+      });
   }
 
   function renderDownloadPage() {
